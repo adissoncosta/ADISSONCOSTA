@@ -396,5 +396,40 @@ const assert = (c,m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exi
   await po.waitForFunction(() => /Atualizado/.test(document.getElementById('dealsStamp').textContent), null, {timeout:8000}).catch(()=>{});
   assert(await po.isHidden('#camp') && await po.isHidden('#dealsLive') && /Atualizado/.test(await po.textContent('#dealsStamp')), 'outside campaign hours the temporary section and banner are hidden (deals still live)');
   await ctxOff.close();
+  // ---- atualização contínua: depois de 2 min, busca de novo sem apagar os preços da tela ----
+  const ctxRt = await b.newContext({viewport:{width:375,height:760}});
+  await ctxRt.addInitScript(`(()=>{const R=Date,t=new R('2026-11-02T22:00:00Z').getTime();Date=class extends R{constructor(...a){super(...(a.length?a:[t+(window.__dt||0)]))}static now(){return t+(window.__dt||0)}}})()`);
+  await ctxRt.addInitScript(() => { window.RADAR_API = 'https://precos.test/'; });
+  const rtCalls = [];
+  let rtPrice = 389;
+  await ctxRt.route('https://precos.test/**', async route => {
+    const q = Object.fromEntries(new URL(route.request().url()).searchParams);
+    if(q.dep && q.to === 'GIG'){
+      rtCalls.push('p'); await new Promise(r => setTimeout(r, 400));
+      return route.fulfill({status:200, headers:{'Access-Control-Allow-Origin':'*','Content-Type':'application/json'}, body:JSON.stringify({scope:'date', airlines:{G3:{price:rtPrice, transfers:0, departure_at:(q.dep)+'T08:00:00-03:00'}}})});
+    }
+    if('ofertas' in q) rtCalls.push('o');
+    return ctxApiRoute(route);
+  });
+  const pr = await ctxRt.newPage(); const errsR = []; pr.on('pageerror', e => errsR.push(e.message));
+  await pr.goto(url); await pr.waitForTimeout(300);
+  await pr.fill('#from','CWB'); await pr.dispatchEvent('#from','input');
+  await pr.fill('#to','GIG'); await pr.dispatchEvent('#to','input');
+  await pr.fill('#dep','2027-01-01'); await pr.dispatchEvent('#dep','change');
+  await pr.fill('#ret','2027-01-08'); await pr.dispatchEvent('#ret','change');
+  await pr.waitForFunction(() => /389/.test(document.querySelector('#cash .lp') && document.querySelector('#cash .lp').textContent), null, {timeout:8000});
+  const before = rtCalls.filter(c => c === 'p').length, beforeO = rtCalls.filter(c => c === 'o').length;
+  rtPrice = 349;
+  await pr.evaluate(() => { window.__dt = 3*60e3; document.dispatchEvent(new Event('visibilitychange')); });
+  await pr.waitForTimeout(150);
+  const during = await pr.textContent('#cash');
+  assert(/389/.test(during) && !/Pesquisando/.test(during), 'refresh keeps the current prices on screen while fetching');
+  await pr.waitForFunction(() => /349/.test(document.querySelector('#cash .lp').textContent), null, {timeout:8000}).catch(()=>{});
+  assert(rtCalls.filter(c => c === 'p').length > before && /349/.test(await pr.textContent('#cash .lp')) && rtCalls.filter(c => c === 'o').length > beforeO, 'after 2 minutes prices and promotions are fetched again and updated: '+rtCalls.join(''));
+  const n1 = rtCalls.length;
+  await pr.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await pr.waitForTimeout(600);
+  assert(rtCalls.length === n1, 'no refetch while data is fresh');
+  assert(errsR.length === 0, 'no page errors with live refresh '+errsR.join(';'));
+  await ctxRt.close();
   await b.close();
 })();

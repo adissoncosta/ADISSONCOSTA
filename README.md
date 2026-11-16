@@ -2,7 +2,7 @@
 
 Página única (HTML/CSS/JS, sem dependências) para achar passagens aéreas promocionais saindo do Brasil:
 
-- **Promoções encontradas (ao vivo)** – com o servidor de preços, as promoções em reais vêm das campanhas oficiais da Azul (ex.: "Anoiteceu Azul") e do feed do Melhores Destinos, e se atualizam sozinhas a cada 10 minutos, com uma faixa "Ao vivo" para a campanha do momento. Para incluir outra página de campanha da Azul, acrescente o endereço em `AZUL_PAGES` (`server/worker.js`). Sem o servidor, vale a lista guardada em `DEALS` (ofertas vencidas somem sozinhas).
+- **Promoções encontradas (ao vivo)** – com o servidor de preços, as promoções em reais vêm das campanhas oficiais da Azul (ex.: "Anoiteceu Azul") e do feed do Melhores Destinos, e se atualizam sozinhas a cada 2 minutos, com uma faixa "Ao vivo" para a campanha do momento. Para incluir outra página de campanha da Azul, acrescente o endereço em `AZUL_PAGES` (`server/worker.js`). Sem o servidor, vale a lista guardada em `DEALS` (ofertas vencidas somem sozinhas).
 - **Para onde vamos viajar?** – escolha a cidade de partida e o Radar busca o preço de ida e volta (1 adulto, 7 dias) para 10 destinos procurados, nacionais e internacionais, e mostra os cartões com foto do mais barato para o mais caro. A busca automática usa o navegador do app Claude para computador; fora dele aparecem os preços das promoções do mesmo trecho. A estrela salva o trecho em **Rotas salvas** (só neste navegador).
 - **Busca por cidade** – digite o nome da cidade, do aeroporto ou o código (ex.: "floripa", "nova york", "GRU") e escolha na lista.
 - **Comprar direto na companhia** – botões que abrem o site oficial da companhia (LATAM, GOL, Azul, TAP, American, Aerolíneas, Copa) e dos programas de milhas (LATAM Pass, Smiles, Azul Fidelidade) com trecho, datas, passageiros e cabine preenchidos. Para companhias sem link de busca conhecido (Emirates, Air France, Iberia etc.) o botão abre o site oficial. As rotas atendidas por cada companhia ficam em `AIRLINES`.
@@ -44,7 +44,7 @@ O servidor só aceita chamadas do site (`ALLOWED_ORIGINS` em `server/wrangler.to
 
 ## Alertas de promoção (WhatsApp ou Telegram)
 
-A cada 10 minutos o servidor confere as promoções (campanhas da Azul ao vivo e as novas promoções em reais e em milhas do Melhores Destinos) e manda cada novidade uma vez só. Funciona com qualquer um dos canais abaixo (ou com os dois). Os segredos ficam no GitHub, em Settings → Secrets and variables → Actions → New repository secret; depois rode Actions → Servidor de preços → Run workflow. Em até 10 minutos chega a mensagem "Alertas do Radar de Passagens ativados!".
+A cada 2 minutos o servidor confere as promoções (campanhas da Azul ao vivo e as novas promoções em reais e em milhas do Melhores Destinos) e manda cada novidade uma vez só. Funciona com qualquer um dos canais abaixo (ou com os dois). Os segredos ficam no GitHub, em Settings → Secrets and variables → Actions → New repository secret; depois rode Actions → Servidor de preços → Run workflow. Em até 2 minutos chega a mensagem "Alertas do Radar de Passagens ativados!".
 
 ### WhatsApp pela Green API (plano Developer, gratuito)
 

@@ -1,4 +1,4 @@
-// Alertas de promoção, disparados pelo agendamento do Worker (a cada 10 min). Envia por qualquer canal
+// Alertas de promoção, disparados pelo agendamento do Worker (a cada 2 min). Envia por qualquer canal
 // configurado (segredos do Worker); sem nenhum, nada é enviado:
 //   WhatsApp pela Green API: GREENAPI_INSTANCE, GREENAPI_TOKEN [, GREENAPI_URL] e WHATSAPP_PHONE
 //     (número que recebe, com DDI) ou WHATSAPP_CHAT (id de um grupo, ex. 120363...@g.us)

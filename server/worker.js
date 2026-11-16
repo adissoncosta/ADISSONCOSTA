@@ -13,7 +13,7 @@ import { runAlerts, doStore, channels, Alertas } from "./alertas.js";
 export { Alertas };
 
 const API = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates";
-const CACHE_SECONDS = 1800;
+const CACHE_SECONDS = 120;  // preços quase em tempo real: no máximo 2 min de cache
 const PRICES_VERSION = 7;  // aumente ao mudar a busca de preços: o cache antigo deixa de valer
 // Códigos que a Travelpayouts usa para empresas do mesmo grupo
 const AIRLINE_ALIAS = { JJ: "LA", "4M": "LA", XL: "LA", LP: "LA", "4C": "LA", PZ: "LA" };
@@ -28,7 +28,7 @@ function cors(env, req) {
   return { "Access-Control-Allow-Origin": allow, "Access-Control-Allow-Methods": "GET, OPTIONS", "Vary": "Origin" };
 }
 const json = (data, status, headers) => new Response(JSON.stringify(data), {
-  status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${status === 200 ? 600 : 0}`, ...headers },
+  status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${status === 200 ? 60 : 0}`, ...headers },
 });
 
 async function tp(env, params, fetchImpl) {
@@ -173,7 +173,7 @@ export async function calendar(env, p, fetchImpl = fetch) {
 // Campanhas oficiais da Azul (páginas públicas de ofertas) e promoções novas do Melhores Destinos (RSS).
 const UA = "Mozilla/5.0 (compatible; RadarDePassagens/1.0; +https://adissoncosta.github.io/ADISSONCOSTA/)";
 export const AZUL_PAGES = ["anoiteceu"];
-const OFFERS_SECONDS = 600;
+const OFFERS_SECONDS = 60;
 const OFFERS_VERSION = 4;  // aumente ao mudar o formato ou a leitura das ofertas
 // Nome da cidade (como aparece nos títulos) -> aeroporto principal
 const CITY_CODE = {
@@ -253,6 +253,8 @@ export function parseRss(xml) {
   });
 }
 
+// companhia já descoberta para cada notícia (fica na memória do Worker entre execuções)
+const AIRLINE_BY_LINK = new Map();
 export async function offers(env, fetchImpl = fetch, now = new Date()) {
   const get = async url => { const r = await fetchImpl(url, { headers: { "User-Agent": UA, "Accept-Language": "pt-BR" } }); if (!r.ok) throw new Error(`${url} respondeu ${r.status}`); return r.text(); };
   const errors = [];
@@ -285,12 +287,14 @@ export async function offers(env, fetchImpl = fetch, now = new Date()) {
   await Promise.all(recent.map(async d => {
     // companhia mais barata do trecho nos próximos meses (para mostrar uma só, a do menor preço)
     const origin = CITY[d.from] || d.from || (d.to === "GRU" || d.to === "CGH" ? "RIO" : "SAO");
+    if (!d.airline && AIRLINE_BY_LINK.has(d.link)) d.airline = AIRLINE_BY_LINK.get(d.link);
     for (const month of monthsAhead) {
       if (d.airline || !env.TRAVELPAYOUTS_TOKEN) break;
       const rows = await tp(env, { origin, destination: CITY[d.to] || d.to, departure_at: month, one_way: "false", limit: "30" }, fetchImpl).catch(() => []);
       const best = rows.filter(r => r.price > 0 && r.airline).sort((a, b) => a.price - b.price)[0];
       if (best) d.airline = AIRLINE_ALIAS[best.airline] || best.airline;
     }
+    if (d.airline && AIRLINE_BY_LINK.size < 500) AIRLINE_BY_LINK.set(d.link, d.airline);
     cash.push({ source: "md", title: d.title, url: d.link, pub: d.pub, from: d.from, to: d.to, price: d.price, roundTrip: d.roundTrip, airline: d.airline });
   }));
   return { at: now.toISOString(), campaigns, cash, miles, errors };
@@ -363,7 +367,7 @@ export default {
       const res = json(data, 200, h);
       // sem nenhum preço, guarda por pouco tempo (a fonte pode ganhar dados logo)
       const empty = !Object.keys(data.airlines || data.months || data.prices || {}).length;
-      if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${empty ? 300 : CACHE_SECONDS}` } })));
+      if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${empty ? 60 : CACHE_SECONDS}` } })));
       return res;
     } catch (e) {
       return json({ error: e.code || "error", message: e.message }, 502, h);

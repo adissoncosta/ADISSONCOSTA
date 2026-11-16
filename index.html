@@ -1038,7 +1038,9 @@ const flRow = (s, cheapest) => c => {
 };
 const card = c => `<a class="go ${c.buy?"buy":"site"}${c.best?" best":""}" href="${esc(c.url)}" target="_blank" rel="noopener"><div><strong class="notranslate" translate="no">${esc(c.name)}${c.best?'<span class="tag2">menor preço</span>':""}</strong><span>${esc(c.sub)}</span>${priceLine(c)}</div><span class="arrow">${c.verb||(c.buy?"Comprar":"Abrir")} →</span></a>`;
 // Preços lidos nos sites das companhias para a busca atual (ficam salvos por 6 horas neste navegador)
-const LP_KEY = "radar-precos", LP_TTL = 6*3600e3;
+const LP_KEY = "radar-precos", LP_TTL = 30*60e3;
+// Atualização contínua: com a página aberta, preços com mais de FRESH são buscados de novo
+const FRESH = 2*60e3;
 const searchKey = s => [s.from,s.to,s.dep,s.ret,s.pax,s.cabin].join("|");
 let livePrices = null;
 try { const j = JSON.parse(localStorage.getItem(LP_KEY)); if(j && j.key && Date.now()-j.at < LP_TTL) livePrices = j; } catch(_) {}
@@ -1047,14 +1049,15 @@ const saveLivePrices = () => { try { localStorage.setItem(LP_KEY, JSON.stringify
 const hhmm = t => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 // Preços reais pelo servidor (RADAR_API): menor preço de cada companhia para o trecho e as datas
 let apiTimer = null, apiKey = "";
-function apiPrices(s, force = false){
+function apiPrices(s, force = false, quiet = false){
   if(!window.RADAR_API || s.cabin !== "economy") return;
   const key = searchKey(s);
   if(key === apiKey && !force) return;
-  if(!force && livePrices && livePrices.key === key && livePrices.src === "api" && Date.now() - livePrices.at < 30*60e3){ apiKey = key; return; }
+  if(!force && livePrices && livePrices.key === key && livePrices.src === "api" && Date.now() - livePrices.at < FRESH){ apiKey = key; return; }
   apiKey = key; clearTimeout(apiTimer);
   const names = links(s).cash.map(c => c.name);
-  livePrices = {key, at:Date.now(), src:"api", prices:{}, codes:[], status:Object.fromEntries(names.map(n => [n,"run"]))};
+  // atualização silenciosa: os preços na tela ficam até chegarem os novos
+  if(!quiet) livePrices = {key, at:Date.now(), src:"api", prices:{}, codes:[], status:Object.fromEntries(names.map(n => [n,"run"]))};
   apiTimer = setTimeout(async () => {
     try{
       const q = new URLSearchParams({from:s.from, to:s.to, dep:s.dep, ...(s.ret ? {ret:s.ret} : {}), cabin:s.cabin});
@@ -1071,7 +1074,7 @@ function apiPrices(s, force = false){
       saveLivePrices();
     } catch(e){
       if(apiKey !== key) return;
-      livePrices = {key, at:Date.now(), src:"api", prices:{}, codes:[], status:{}};
+      if(!quiet) livePrices = {key, at:Date.now(), src:"api", prices:{}, codes:[], status:{}};
       apiKey = "";  // tenta de novo na próxima mudança
     }
     render();
@@ -1233,7 +1236,7 @@ function setupCombo(id){
 }
 setupCombo("from"); setupCombo("to"); setupCombo("exFrom");
 // ---- Calendário de preços: menor preço de cada dia (como no Google Voos) ----
-const CAL = {field:"dep", data:{}, loading:{}, opener:null, io:null};
+const CAL = {field:"dep", data:{}, at:{}, loading:{}, opener:null, io:null};
 const calNights = () => {
   const d = $("dep").value, r = $("ret").value;
   return oneWay || !r || !d ? 0 : Math.max(0, Math.round((new Date(r+"T12:00") - new Date(d+"T12:00")) / 864e5));
@@ -1250,11 +1253,11 @@ function calFetch(m){
   const s = state(), n = calNights();
   if(!window.RADAR_API || s.cabin !== "economy" || !s.from || !s.to || s.from === s.to) return;
   const k = calKey(s, m, n);
-  if(CAL.data[k] || CAL.loading[k]) return;
+  if((CAL.data[k] && Date.now() - CAL.at[k] < FRESH) || CAL.loading[k]) return;
   CAL.loading[k] = true; calMonth(m);
   fetch(`${window.RADAR_API}?${new URLSearchParams({from:s.from, to:s.to, cal:m, ...(n ? {days:String(n)} : {})})}`)
-    .then(r => r.json()).then(j => { CAL.data[k] = j.prices || {}; })
-    .catch(() => { CAL.data[k] = {}; })
+    .then(r => r.json()).then(j => { CAL.data[k] = j.prices || {}; CAL.at[k] = Date.now(); })
+    .catch(() => { CAL.data[k] = CAL.data[k] || {}; CAL.at[k] = Date.now() - FRESH + 20e3; })
     .finally(() => { delete CAL.loading[k]; calMonth(m); });
 }
 function calMonth(m){
@@ -1573,11 +1576,13 @@ async function exSearch(){
   else exMsg(`Pronto: ${found} destinos com preço às ${hhmm(exData.at)}, ida ${fmtBR(dep).slice(0,5)} e volta ${fmtBR(ret).slice(0,5)}, do mais barato para o mais caro. Toque num destino para comprar direto na companhia.`);
 }
 // Mesma busca pelo servidor de preços: os 10 destinos de uma vez
-async function exSearchApi(){
+async function exSearchApi(quiet = false){
   const o = exOrigin, {dep, ret} = exDates(), dests = exDests(o);
-  exData = {key: exKey(o), at: Date.now(), prices:{}, status: Object.fromEntries(dests.map(z => [z, "run"]))};
-  exRun = {stop:false}; $("exGo").disabled = true; renderExplore();
-  exMsg(`Procurando as passagens mais baratas saindo de ${cityOf(o)}${exYear() ? " nos próximos 12 meses" : ""}…`);
+  // silenciosa: monta os preços novos à parte e troca tudo de uma vez no fim
+  const next = {key: exKey(o), at: Date.now(), prices:{}, status: Object.fromEntries(dests.map(z => [z, quiet && exData && exData.status ? exData.status[z] || "run" : "run"]))};
+  if(!quiet) exData = next;
+  exRun = {stop:false, quiet}; if(!quiet){ $("exGo").disabled = true; renderExplore();
+  exMsg(`Procurando as passagens mais baratas saindo de ${cityOf(o)}${exYear() ? " nos próximos 12 meses" : ""}…`); }
   let found = 0, fail = 0;
   const year = exYear();
   await Promise.all(dests.map(async z => {
@@ -1588,13 +1593,14 @@ async function exSearchApi(){
       const j = await r.json(); if(!r.ok) throw new Error(j.message);
       const list = year ? Object.values(j.months || {}).map(m => ({...m, scope:"year"})) : Object.values(j.airlines || {}).map(a => ({...a, scope:j.scope}));
       const best = list.filter(a => a.price > 0).sort((a,b) => a.price - b.price)[0];
-      if(exData.key !== exKey(o)) return;
-      exData.status[z] = best ? "ok" : "no";
-      if(best){ exData.prices[z] = best.price; (exData.meta = exData.meta || {})[z] = {scope:best.scope, dep:(best.departure_at || dep).slice(0,10), ret:(best.return_at || "").slice(0,10)}; found++; }
-    } catch(e){ fail++; exData.status[z] = ""; }
-    renderExplore();
+      if(next.key !== exKey(o)) return;
+      next.status[z] = best ? "ok" : "no";
+      if(best){ next.prices[z] = best.price; (next.meta = next.meta || {})[z] = {scope:best.scope, dep:(best.departure_at || dep).slice(0,10), ret:(best.return_at || "").slice(0,10)}; found++; }
+    } catch(e){ fail++; next.status[z] = quiet && exData && exData.status ? exData.status[z] || "" : ""; if(quiet && exData && exData.prices[z]){ next.prices[z] = exData.prices[z]; if(exData.meta && exData.meta[z]) (next.meta = next.meta || {})[z] = exData.meta[z]; } }
+    if(!quiet) renderExplore();
   }));
-  exData.at = Date.now();
+  next.at = Date.now();
+  if(quiet){ exRun = null; if(next.key === exKey(exOrigin) && !fail){ exData = next; try { localStorage.setItem(EX_KEY, JSON.stringify({...exData, status:{}})); } catch(_) {} renderExplore(); renderFavs(); exMsg(`Preços atualizados às ${hhmm(exData.at)}, do mais barato para o mais caro. Toque num destino para comprar direto na companhia.`); } return; }
   try { localStorage.setItem(EX_KEY, JSON.stringify({...exData, status:{}})); } catch(_) {}
   exRun = null; $("exGo").disabled = false; renderFavs();
   if(exPending){ exPending = false; return exSearch(); }
@@ -1627,7 +1633,7 @@ $("exList").addEventListener("click", e => {
   exIdleMsg();
 })();
 // ---- Promoções ao vivo: campanhas oficiais da Azul e Melhores Destinos, pelo servidor de preços ----
-let liveDealsAt = 0, liveDealsRun = false;
+let liveDealsAt = 0, liveDealsRun = false, liveDealsTry = 0;
 const agoTxt = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "agora" : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m/60)} h` : `há ${Math.round(m/1440)} dia${m >= 2880 ? "s" : ""}`; };
 function liveDeal(o){
   if(!o || !o.to || !(o.price > 0)) return null;
@@ -1708,7 +1714,7 @@ $("camp").addEventListener("click", e => {
 setInterval(() => { if(liveCamps.length) liveBanner(); }, 30e3);
 async function loadLiveDeals(){
   if(!window.RADAR_API || liveDealsRun) return;
-  liveDealsRun = true;
+  liveDealsRun = true; liveDealsTry = Date.now();
   try{
     const r = await fetch(`${window.RADAR_API}?ofertas=1`);
     const j = await r.json();
@@ -1718,14 +1724,32 @@ async function loadLiveDeals(){
       liveDealsAt = Date.parse(j.at) || Date.now();
       liveBanner(j.campaigns);
       $("dealsStamp").textContent = `Atualizado às ${hhmm(liveDealsAt)}`;
-      $("dealsSub").textContent = "Promoções em reais buscadas agora nas campanhas oficiais da Azul e no Melhores Destinos, e atualizadas sozinhas a cada 10 minutos. Os preços mudam rápido; o botão de compra abre a companhia com o trecho e a data da oferta.";
+      $("dealsSub").textContent = "Promoções em reais buscadas agora nas campanhas oficiais da Azul e no Melhores Destinos, e atualizadas sozinhas a cada 2 minutos enquanto a página está aberta. Os preços mudam rápido; o botão de compra abre a companhia com o trecho e a data da oferta.";
       renderDeals(); renderFavs();
     }
   } catch(e){ /* sem conexão com o servidor: fica a lista guardada */ }
   liveDealsRun = false;
 }
-setInterval(loadLiveDeals, 10*60e3);
-document.addEventListener("visibilitychange", () => { if(!document.hidden && Date.now() - liveDealsAt > 10*60e3) loadLiveDeals(); });
+// Laço de atualização: a cada 30 s confere o que passou de FRESH e busca de novo (só com a aba visível)
+function refreshAll(){
+  if(document.hidden || !window.RADAR_API) return;
+  const now = Date.now();
+  if(now - Math.max(liveDealsAt, liveDealsTry) > FRESH) loadLiveDeals();
+  const s = state();
+  if(livePrices && livePrices.src === "api" && livePrices.key === searchKey(s) && now - livePrices.at > FRESH && $("err").hidden) apiPrices(s, true, true);
+  if(exOrigin && exData && !exRun && exData.key === exKey(exOrigin) && now - exData.at > 2*FRESH) exSearchApi(true);
+  if(!$("calp").hidden && CAL.field === "dep") document.querySelectorAll("#calBody .cal-month").forEach(m => {
+    const r = m.getBoundingClientRect(), b = $("calBody").getBoundingClientRect();
+    if(r.bottom > b.top && r.top < b.bottom) calFetch(m.dataset.m);
+  });
+  if(typeof tMode !== "undefined" && tMode === "api" && !tRun){
+    const ts = tState(), d = tStore.get(tKey(ts));
+    if(ts.from !== ts.to && d._auto && now - d._auto.at > 15*FRESH) autoFillApi();
+  }
+}
+setInterval(refreshAll, 30e3);
+document.addEventListener("visibilitychange", refreshAll);
+window.addEventListener("online", refreshAll);
 $("tabCash").onclick=()=>{dealTab="cash";renderDeals();};
 $("tabMiles").onclick=()=>{dealTab="miles";renderDeals();};
 // Trecho de compra de uma oferta: data da oferta (milhas, só ida) ou as datas do formulário
@@ -1842,7 +1866,7 @@ function tAutoMaybe(){
   tAutoTimer = setTimeout(() => {
     if(tRun) return;  // ao terminar, a busca em andamento confere de novo o trecho atual
     const s = tState(), key = tKey(s), data = tStore.get(key);
-    if(s.from === s.to || tAutoAsked.has(key) || (data._auto && Date.now() - data._auto.at < 6*3600e3)) return;
+    if(s.from === s.to || tAutoAsked.has(key) || (data._auto && Date.now() - data._auto.at < 30*60e3)) return;
     tAutoAsked.add(key); autoFillApi();
   }, 400);
 }
