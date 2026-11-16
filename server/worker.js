@@ -14,7 +14,7 @@ export { Alertas };
 
 const API = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates";
 const CACHE_SECONDS = 1800;
-const PRICES_VERSION = 6;  // aumente ao mudar a busca de preços: o cache antigo deixa de valer
+const PRICES_VERSION = 7;  // aumente ao mudar a busca de preços: o cache antigo deixa de valer
 // Códigos que a Travelpayouts usa para empresas do mesmo grupo
 const AIRLINE_ALIAS = { JJ: "LA", "4M": "LA", XL: "LA", LP: "LA", "4C": "LA", PZ: "LA" };
 const IATA = /^[A-Z]{3}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -126,6 +126,17 @@ export async function months(env, p, now = new Date(), fetchImpl = fetch) {
   return { from: p.from, to: p.to, days: p.days, currency: "BRL", at: new Date().toISOString(), months: out };
 }
 
+// "month-matrix" da Travelpayouts, no mesmo formato das linhas de prices_for_dates
+export async function matrix(env, p, fetchImpl = fetch) {
+  const q = new URLSearchParams({ currency: "brl", origin: p.from, destination: p.to, month: `${p.month}-01`, show_to_affiliates: "false",
+    one_way: String(!(p.days > 0)), token: env.TRAVELPAYOUTS_TOKEN });
+  const r = await fetchImpl(`https://api.travelpayouts.com/v2/prices/month-matrix?${q}`, { headers: { "Accept-Encoding": "gzip" } });
+  if (!r.ok) return [];
+  const j = await r.json();
+  return (Array.isArray(j.data) ? j.data : []).map(d => ({ price: d.value, departure_at: d.depart_date || "", return_at: d.return_date || "",
+    transfers: d.number_of_changes ?? null, airline: "" }));
+}
+
 // Menor preço de cada dia de partida no mês (calendário de preços)
 export async function calendar(env, p, fetchImpl = fetch) {
   const oneWay = !(p.days > 0);
@@ -133,6 +144,8 @@ export async function calendar(env, p, fetchImpl = fetch) {
   const cf = CITY[p.from] || p.from, ct = CITY[p.to] || p.to;
   const lists = await Promise.all([
     tp(env, { origin: p.from, destination: p.to, ...q }, fetchImpl),
+    // calendário de preços da própria Travelpayouts (mais dias em rotas menos buscadas)
+    matrix(env, p, fetchImpl).catch(() => []),
     // cidades com mais de um aeroporto: soma os dados da cidade (ex.: SAO = GRU + CGH + VCP)
     cf !== p.from || ct !== p.to ? tp(env, { origin: cf, destination: ct, ...q }, fetchImpl).catch(() => []) : [],
   ]);

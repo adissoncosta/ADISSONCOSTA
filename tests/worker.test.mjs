@@ -112,11 +112,16 @@ calls = [];
 let cal = await calendar(env, { from: "MAO", to: "CWB", month: "2026-12", days: 0 }, fake(q => [
   { airline: "G3", price: 1110, departure_at: "2026-12-22T08:00:00-04:00" }, { airline: "JJ", price: 990, departure_at: "2026-12-22T21:00:00-04:00", transfers: 1 },
   { airline: "AD", price: 1300, departure_at: "2026-12-23T06:00:00-04:00" }, { airline: "AD", price: 500, departure_at: "2027-01-02T06:00:00-04:00" }, { airline: "AD", price: 0, departure_at: "2026-12-24T06:00:00-04:00" }]));
-assert(Object.keys(cal.prices).join() === "2026-12-22,2026-12-23" && cal.prices["2026-12-22"].price === 990 && cal.prices["2026-12-22"].airline === "LA" && calls[0].departure_at === "2026-12" && calls[0].one_way === "true" && calls[0].limit === "1000", "calendar: cheapest per day in the month: " + JSON.stringify(cal.prices));
+assert(Object.keys(cal.prices).join() === "2026-12-22,2026-12-23" && cal.prices["2026-12-22"].price === 990 && cal.prices["2026-12-22"].airline === "LA" && calls.find(q => q.departure_at === "2026-12").one_way === "true" && calls[0].one_way === "true" && calls[0].limit === "1000", "calendar: cheapest per day in the month: " + JSON.stringify(cal.prices));
 calls = [];
 cal = await calendar(env, { from: "GRU", to: "SSA", month: "2026-12", days: 7 }, fake(q => q.origin === "SAO" ? [{ airline: "G3", price: 700, departure_at: "2026-12-10T08:00:00-03:00", return_at: "2026-12-17T08:00:00-03:00" }] : [
   { airline: "AD", price: 600, departure_at: "2026-12-10T08:00:00-03:00", return_at: "2026-12-18T08:00:00-03:00" }, { airline: "AD", price: 400, departure_at: "2026-12-11T08:00:00-03:00", return_at: "2026-12-25T08:00:00-03:00" }]));
-assert(calls.length === 2 && calls[1].origin === "SAO" && calls[0].one_way === "false" && cal.prices["2026-12-10"].price === 700 && cal.prices["2026-12-10"].ret === "2026-12-17" && !cal.prices["2026-12-11"], "calendar round trip: trip length respected (exact preferred), city data merged: " + JSON.stringify(cal.prices));
+assert(calls.some(q => q.origin === "SAO") && calls.every(q => q.one_way === "false") && cal.prices["2026-12-10"].price === 700 && cal.prices["2026-12-10"].ret === "2026-12-17" && !cal.prices["2026-12-11"], "calendar round trip: trip length respected (exact preferred), city data merged: " + JSON.stringify(cal.prices));
+calls = [];
+cal = await calendar(env, { from: "MAO", to: "CWB", month: "2026-12", days: 0 }, async u => { const q = Object.fromEntries(new URL(u).searchParams); calls.push({ ...q, path: new URL(u).pathname });
+  return u.includes("month-matrix") ? { ok: true, status: 200, json: async () => ({ success: true, data: [{ value: 1110, depart_date: "2026-12-05", number_of_changes: 1 }, { value: 2000, depart_date: "2026-12-22" }] }) } : resp([{ airline: "G3", price: 990, departure_at: "2026-12-22T08:00:00-04:00" }]); });
+const mq = calls.find(q => q.path.endsWith("month-matrix"));
+assert(cal.prices["2026-12-05"].price === 1110 && cal.prices["2026-12-22"].price === 990 && cal.prices["2026-12-22"].airline === "G3" && mq && mq.month === "2026-12-01" && mq.currency === "brl" && mq.one_way === "true", "calendar also uses the month-matrix (more days): " + JSON.stringify(cal.prices));
 const pc = parse(new URL("https://w/?from=MAO&to=CWB&cal=2026-12&days=7"));
 assert(pc.mode === "cal" && pc.month === "2026-12" && pc.days === 7 && parse(new URL("https://w/?from=MAO&to=CWB&cal=12-2026")).error === "bad_month", "parse calendar mode");
 
