@@ -1,5 +1,5 @@
 // Testes do servidor de preços (server/worker.js) com a API da Travelpayouts simulada.
-import worker, { viaOf, totalOf, cheapestByAirline, prices, months, parse, parseAzul, parseRss, parseMdItem, offers } from "../server/worker.js";
+import worker, { viaOf, totalOf, calendar, cheapestByAirline, prices, months, parse, parseAzul, parseRss, parseMdItem, offers } from "../server/worker.js";
 let failed = 0;
 const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) failed++; };
 const env = { TRAVELPAYOUTS_TOKEN: "t0k3n", ALLOWED_ORIGINS: "https://adissoncosta.github.io" };
@@ -82,7 +82,7 @@ globalThis.fetch = async (u) => u.includes("voeazul") ? { ok: true, status: 200,
 const r5 = await worker.fetch(new Request("https://w/?ofertas=1", { headers: { Origin: "https://adissoncosta.github.io" } }), env, null);
 const b5 = await r5.json();
 globalThis.fetch = realFetch2;
-assert(r5.status === 200 && b5.campaigns.length === 1 && b5.cash.length >= 3 && r5.headers.get("Access-Control-Allow-Origin") === "https://adissoncosta.github.io", "GET ?ofertas=1 returns live deals");
+assert(r5.status === 200 && b5.campaigns.length === 1 && b5.cash.filter(c => c.source === "azul").length >= 2 && r5.headers.get("Access-Control-Allow-Origin") === "https://adissoncosta.github.io", "GET ?ofertas=1 returns live deals");
 
 // validação
 assert(parse(new URL("https://x/?from=cwb&to=gig&dep=2027-01-01&ret=2027-01-08")).mode === "prices", "parses price query (lowercase codes ok)");
@@ -106,6 +106,19 @@ const res4 = await worker.fetch(new Request("https://w/?from=CWB&to=GIG&dep=2027
 const b4 = await res4.json();
 assert(res4.status === 200 && b4.airlines.LA.price === 333 && b4.scope === "date", "GET returns prices per airline");
 globalThis.fetch = realFetch;
+
+// calendário de preços: menor preço por dia
+calls = [];
+let cal = await calendar(env, { from: "MAO", to: "CWB", month: "2026-12", days: 0 }, fake(q => [
+  { airline: "G3", price: 1110, departure_at: "2026-12-22T08:00:00-04:00" }, { airline: "JJ", price: 990, departure_at: "2026-12-22T21:00:00-04:00", transfers: 1 },
+  { airline: "AD", price: 1300, departure_at: "2026-12-23T06:00:00-04:00" }, { airline: "AD", price: 500, departure_at: "2027-01-02T06:00:00-04:00" }, { airline: "AD", price: 0, departure_at: "2026-12-24T06:00:00-04:00" }]));
+assert(Object.keys(cal.prices).join() === "2026-12-22,2026-12-23" && cal.prices["2026-12-22"].price === 990 && cal.prices["2026-12-22"].airline === "LA" && calls[0].departure_at === "2026-12" && calls[0].one_way === "true" && calls[0].limit === "1000", "calendar: cheapest per day in the month: " + JSON.stringify(cal.prices));
+calls = [];
+cal = await calendar(env, { from: "GRU", to: "SSA", month: "2026-12", days: 7 }, fake(q => q.origin === "SAO" ? [{ airline: "G3", price: 700, departure_at: "2026-12-10T08:00:00-03:00", return_at: "2026-12-17T08:00:00-03:00" }] : [
+  { airline: "AD", price: 600, departure_at: "2026-12-10T08:00:00-03:00", return_at: "2026-12-18T08:00:00-03:00" }, { airline: "AD", price: 400, departure_at: "2026-12-11T08:00:00-03:00", return_at: "2026-12-25T08:00:00-03:00" }]));
+assert(calls.length === 2 && calls[1].origin === "SAO" && calls[0].one_way === "false" && cal.prices["2026-12-10"].price === 700 && cal.prices["2026-12-10"].ret === "2026-12-17" && !cal.prices["2026-12-11"], "calendar round trip: trip length respected (exact preferred), city data merged: " + JSON.stringify(cal.prices));
+const pc = parse(new URL("https://w/?from=MAO&to=CWB&cal=2026-12&days=7"));
+assert(pc.mode === "cal" && pc.month === "2026-12" && pc.days === 7 && parse(new URL("https://w/?from=MAO&to=CWB&cal=12-2026")).error === "bad_month", "parse calendar mode");
 
 // ---------------- alertas no WhatsApp ----------------
 const A = await import("../server/alertas.js");

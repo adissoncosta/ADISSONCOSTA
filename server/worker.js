@@ -14,7 +14,7 @@ export { Alertas };
 
 const API = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates";
 const CACHE_SECONDS = 1800;
-const PRICES_VERSION = 5;  // aumente ao mudar a busca de preços: o cache antigo deixa de valer
+const PRICES_VERSION = 6;  // aumente ao mudar a busca de preços: o cache antigo deixa de valer
 // Códigos que a Travelpayouts usa para empresas do mesmo grupo
 const AIRLINE_ALIAS = { JJ: "LA", "4M": "LA", XL: "LA", LP: "LA", "4C": "LA", PZ: "LA" };
 const IATA = /^[A-Z]{3}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -124,6 +124,36 @@ export async function months(env, p, now = new Date(), fetchImpl = fetch) {
     if (best) out[keys[i]] = { price: best.price, airline: AIRLINE_ALIAS[best.airline] || best.airline, departure_at: best.departure_at || "", return_at: best.return_at || "", link: link(best.link) };
   });
   return { from: p.from, to: p.to, days: p.days, currency: "BRL", at: new Date().toISOString(), months: out };
+}
+
+// Menor preço de cada dia de partida no mês (calendário de preços)
+export async function calendar(env, p, fetchImpl = fetch) {
+  const oneWay = !(p.days > 0);
+  const q = { departure_at: p.month, one_way: String(oneWay), limit: "1000" };
+  const cf = CITY[p.from] || p.from, ct = CITY[p.to] || p.to;
+  const lists = await Promise.all([
+    tp(env, { origin: p.from, destination: p.to, ...q }, fetchImpl),
+    // cidades com mais de um aeroporto: soma os dados da cidade (ex.: SAO = GRU + CGH + VCP)
+    cf !== p.from || ct !== p.to ? tp(env, { origin: cf, destination: ct, ...q }, fetchImpl).catch(() => []) : [],
+  ]);
+  const out = {};
+  for (const f of lists.flat()) {
+    if (!(f.price > 0) || !f.departure_at) continue;
+    const day = f.departure_at.slice(0, 10);
+    if (day.slice(0, 7) !== p.month) continue;
+    let gap = 0;
+    if (!oneWay) {
+      // ida e volta: só viagens com a duração escolhida (até 1 dia de diferença), a exata vale mais
+      if (!f.return_at) continue;
+      gap = Math.abs(Math.round((Date.parse(f.return_at.slice(0, 10)) - Date.parse(day)) / 864e5) - p.days);
+      if (gap > 1) continue;
+    }
+    const cur = out[day];
+    if (!cur || cur.gap > gap || (cur.gap === gap && f.price < cur.price))
+      out[day] = { price: f.price, airline: AIRLINE_ALIAS[f.airline] || f.airline || "", transfers: f.transfers ?? null, ret: f.return_at ? f.return_at.slice(0, 10) : "", gap };
+  }
+  for (const d of Object.values(out)) delete d.gap;
+  return { from: p.from, to: p.to, month: p.month, days: p.days, currency: "BRL", at: new Date().toISOString(), prices: out };
 }
 
 // ---------------- Promoções ao vivo (?ofertas=1) ----------------
@@ -257,6 +287,13 @@ export function parse(url) {
   const g = k => (url.searchParams.get(k) || "").trim();
   const from = g("from").toUpperCase(), to = g("to").toUpperCase();
   if (!IATA.test(from) || !IATA.test(to) || from === to) return { error: "bad_route", message: "Informe origem e destino com códigos IATA diferentes (ex.: from=CWB&to=GIG)." };
+  if (url.searchParams.has("cal")) {
+    // calendário: menor preço de cada dia do mês (só ida, ou ida e volta com "days" noites)
+    const cal = g("cal"), days = url.searchParams.has("days") ? Number(g("days")) : 0;
+    if (!/^\d{4}-\d{2}$/.test(cal)) return { error: "bad_month", message: "Use cal=AAAA-MM." };
+    if (!Number.isInteger(days) || days < 0 || days > 60) return { error: "bad_days", message: "days deve ser de 0 a 60." };
+    return { mode: "cal", from, to, month: cal, days };
+  }
   if (url.searchParams.has("days")) {
     const days = Number(g("days"));
     if (!Number.isInteger(days) || days < 0 || days > 60) return { error: "bad_days", message: "days deve ser de 0 a 60." };
@@ -309,10 +346,10 @@ export default {
     const key = new Request(`https://cache.radar/v${PRICES_VERSION}/${p.mode}?${[...url.searchParams].sort().map(([k, v]) => `${k}=${v}`).join("&")}`);
     if (cache) { const hit = await cache.match(key); if (hit) return new Response(hit.body, { status: 200, headers: { ...Object.fromEntries(hit.headers), ...h } }); }
     try {
-      const data = p.mode === "months" ? await months(env, p) : await prices(env, p);
+      const data = p.mode === "months" ? await months(env, p) : p.mode === "cal" ? await calendar(env, p) : await prices(env, p);
       const res = json(data, 200, h);
       // sem nenhum preço, guarda por pouco tempo (a fonte pode ganhar dados logo)
-      const empty = !Object.keys(data.airlines || data.months || {}).length;
+      const empty = !Object.keys(data.airlines || data.months || data.prices || {}).length;
       if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${empty ? 300 : CACHE_SECONDS}` } })));
       return res;
     } catch (e) {

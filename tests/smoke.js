@@ -250,6 +250,10 @@ const assert = (c,m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exi
             {source:'azul', campaign:'Anoiteceu Azul', url:'https://passagens.voeazul.com.br/pt/anoiteceu', from:'MCP', to:'BEL', fromName:'Macapá', toName:'Belém', price:240.92, dep:'2027-04-29', ret:'', oneWay:true, seen:'1 dia atrás', airline:'AD'},
             {source:'md', title:'Santa Catarina bem barato! Passagens para Florianópolis a partir de R$ 278 ida e volta', url:'https://www.melhoresdestinos.com.br/promocao/sc', pub:'Mon, 02 Nov 2026 09:00:00 +0000', from:'POA', to:'FLN', price:278, roundTrip:true, airline:'AD'},
             {source:'md', title:'Lisboa a partir de R$ 3.599 ida e volta', url:'https://md/2', pub:'', from:'', to:'LIS', price:3599, roundTrip:true, airline:'LA'}], errors:[]})});
+    if(q.cal){ // calendário: menor preço por dia
+      const prices = q.cal === '2027-01' ? {'2027-01-01':{price:412,airline:'G3'}, '2027-01-05':{price:299,airline:'AD'}, '2027-01-20':{price:1250.5,airline:'LA'}} : {};
+      return route.fulfill({status:200, headers:H, body:JSON.stringify({prices})});
+    }
     if(q.days){ // modo 12 meses: menor preço de cada mês
       const M = {LIS10:{'2027-09':{price:2990,airline:'TP',departure_at:'2027-09-20T08:00:00-03:00',return_at:'2027-09-30T08:00:00-03:00'}}, GIG:{'2026-12':{price:350,airline:'G3',departure_at:'2026-12-05T08:00:00-03:00',return_at:'2026-12-12T08:00:00-03:00'},'2027-03':{price:299,airline:'G3',departure_at:'2027-03-14T08:00:00-03:00',return_at:'2027-03-21T08:00:00-03:00'}},
                  SSA:{'2027-05':{price:540,airline:'AD',departure_at:'2027-05-02T08:00:00-03:00',return_at:'2027-05-09T08:00:00-03:00'}},
@@ -281,6 +285,23 @@ const assert = (c,m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exi
   const q1 = apiCalls.find(q => q.from==='CWB' && q.to==='GIG' && q.dep==='2027-01-01');
   assert(q1 && q1.ret==='2027-01-08' && q1.cabin==='economy', 'asks the server for the chosen route and dates');
   assert(/menores preços encontrados/.test(await pa.textContent('#cashH')), 'heading says prices found');
+  // calendário de preços ao tocar na data de ida
+  await pa.click('.cal-open[data-f="dep"]');
+  await pa.waitForFunction(() => document.querySelector('#calBody [data-d="2027-01-05"] .p') && /299/.test(document.querySelector('#calBody [data-d="2027-01-05"] .p').textContent), null, {timeout:8000});
+  const calv = await pa.evaluate(() => ({open: !document.getElementById('calp').hidden, d5: document.querySelector('#calBody [data-d="2027-01-05"]').textContent.replace(/\s+/g,' ').trim(), low5: document.querySelector('#calBody [data-d="2027-01-05"] .p').classList.contains('low'),
+    d20: document.querySelector('#calBody [data-d="2027-01-20"] .p').textContent, low20: document.querySelector('#calBody [data-d="2027-01-20"] .p').classList.contains('low'), d1sel: document.querySelector('#calBody [data-d="2027-01-01"]').classList.contains('sel'),
+    note: document.getElementById('calNote').textContent, past: document.querySelector('#calBody .cal-day').disabled}));
+  assert(calv.open && calv.d5 === '5R$ 299' && calv.low5 && calv.d20 === 'R$ 1.251' && !calv.low20 && calv.d1sel && /ida e volta com 7 noites/.test(calv.note), 'price calendar: daily lowest price in R$, cheapest days marked, selected day: '+JSON.stringify(calv));
+  const calQ = apiCalls.find(q => q.cal === '2027-01');
+  assert(calQ && calQ.from === 'CWB' && calQ.to === 'GIG' && calQ.days === '7', 'calendar asks the server for the month and trip length');
+  await pa.click('#calBody [data-d="2027-01-05"]');
+  assert(await pa.inputValue('#dep') === '2027-01-05' && await pa.inputValue('#ret') === '2027-01-12' && /Escolha o dia da volta/.test(await pa.textContent('#calNote')), 'picking the departure keeps the trip length and moves on to the return');
+  await pa.click('#calBody [data-d="2027-01-15"]');
+  assert(await pa.isHidden('#calp') && await pa.inputValue('#ret') === '2027-01-15' && /05\/01\/2027 a 15\/01\/2027/.test(await pa.textContent('#summary')), 'picking the return closes the calendar and updates the search');
+  await pa.click('.cal-open[data-f="dep"]'); await pa.keyboard.press('Escape');
+  assert(await pa.isHidden('#calp'), 'Escape closes the calendar');
+  await pa.fill('#dep','2027-01-01'); await pa.dispatchEvent('#dep','change');
+  await pa.fill('#ret','2027-01-08'); await pa.dispatchEvent('#ret','change'); await pa.waitForTimeout(500);
   assert(await pa.isHidden('#liveOff'), 'no "open in the Claude app" note when the site has prices');
   // botão "Buscar passagens": busca de novo e mostra o menor preço em destaque
   const callsBefore = apiCalls.filter(q => q.from==='CWB' && q.to==='GIG' && q.dep==='2027-01-01').length;
