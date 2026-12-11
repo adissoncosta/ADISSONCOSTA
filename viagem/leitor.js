@@ -4,6 +4,8 @@
 //   { lancamentos: [{ data, doc, favorecido, despesa, valor }], problema }
 // client é o cliente do SDK da Anthropic (no Worker) ou um simulado (nos testes).
 
+import { documento } from "../nfse/documentos.js";
+
 export const MODELO = "claude-opus-5-5";
 
 export const CATEGORIAS = ["Abastecimento", "Alimentação", "Hospedagem", "Estacionamento", "Pedágio", "Transporte", "Passagem", "Material", "Outros"];
@@ -18,11 +20,13 @@ const ESQUEMA = {
         properties: {
           data: { type: "string" },
           documento: { type: "string" },
+          cnpj: { type: "string" },
+          chave_acesso: { type: "string" },
           favorecido: { type: "string" },
           despesa: { type: "string", enum: CATEGORIAS },
           valor: { type: "number" },
         },
-        required: ["data", "documento", "favorecido", "despesa", "valor"],
+        required: ["data", "documento", "cnpj", "chave_acesso", "favorecido", "despesa", "valor"],
         additionalProperties: false,
       },
     },
@@ -37,6 +41,8 @@ const SISTEMA = `Você preenche o "Relatório de Despesas de Viagem" de um minis
 Para cada despesa do comprovante, devolva um lançamento com:
 - data: data da compra/emissão no formato AAAA-MM-DD. Se o ano não aparecer, use o ano da viagem.
 - documento: o número do documento, sem zeros à esquerda. NFC-e/NF-e/cupom: o número da nota (ex.: "NFC-e nº 000143135" → "143135"). Voucher/reserva: o código da reserva como impresso (ex.: "30384.261013-0037"). Recibo sem número ou extrato de tag de pedágio: a placa do veículo, se houver; senão, deixe vazio.
+- cnpj: o CNPJ (ou CPF) de quem emitiu o comprovante, só os números (ex.: "CNPJ: 93.209.765/0540-47" → "93209765054047"). Em extrato de tag de pedágio, o CNPJ da empresa da tag. Se não aparecer, deixe vazio. Nunca use o CPF do cliente/consumidor.
+- chave_acesso: os 44 dígitos da chave de acesso da NFC-e/NF-e, só os números; vazio se não houver ou não der para ler inteira.
 - favorecido: quem recebeu o pagamento, pela razão social do emitente, sem "LTDA"/"S.A." no fim quando isso não fizer falta, em maiúsculas e minúsculas normais (ex.: "ARCOS DOURADOS COMERCIO DE ALIMENTOS SA" → "Arcos Dourados Comercio de Alimentos"; "AUTO POSTO AVENIDA GUARA" → "Auto Posto Avenida Guará"). Quando o comprovante é de um serviço conhecido pelo nome comercial (estacionamento, tag de pedágio), use o nome comercial e o tipo (ex.: "Aeropark Estacionamento", "ConectCar - Tag de Pedágio").
 - despesa: a categoria. Combustível → Abastecimento; restaurante, lanchonete, padaria, mercado com comida → Alimentação; hotel/pousada → Hospedagem; Uber/99/táxi/ônibus/metrô/aluguel de carro → Transporte; passagem aérea ou rodoviária → Passagem; papelaria/materiais → Material.
 - valor: o valor total efetivamente pago, em reais (número com ponto decimal, ex.: 258.26). Nunca some impostos aproximados (Lei 12.741) ao valor.
@@ -87,6 +93,14 @@ export async function lerComprovante(client, { arquivo = null, texto = "", viage
   return validar(dados);
 }
 
+// A chave de acesso da NFC-e/NF-e traz o CNPJ do emitente (dígitos 7 a 20). Impressoras térmicas borram
+// números ("46" vira "48"): quando a chave tem 44 dígitos e o CNPJ dela é válido, ele vale mais que o impresso.
+export function cnpjDaChave(chave) {
+  const n = String(chave || "").replace(/\D/g, "");
+  if (n.length !== 44) return null;
+  return documento(n.slice(6, 20))?.numero || null;
+}
+
 // Confere cada lançamento (o Worker não confia cegamente na leitura)
 export function validar(dados) {
   const lancamentos = [];
@@ -96,6 +110,7 @@ export function validar(dados) {
     lancamentos.push({
       data: /^\d{4}-\d{2}-\d{2}$/.test(l.data || "") ? l.data : "",
       doc: String(l.documento || "").trim().slice(0, 40),
+      cnpj: cnpjDaChave(l.chave_acesso) || documento(l.cnpj)?.numero || "",
       favorecido: String(l.favorecido || "").trim().slice(0, 120),
       despesa: CATEGORIAS.includes(l.despesa) ? l.despesa : "Outros",
       valor,

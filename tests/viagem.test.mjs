@@ -1,6 +1,7 @@
 // Testes do Relatório de Despesas de Viagem pelo WhatsApp (viagem/), com WhatsApp e Claude simulados.
 import { lerWebhook } from "../viagem/whatsapp.js";
-import { receberMensagem, gerarPdf, lerData, categoria } from "../viagem/relatorio.js";
+import { receberMensagem, gerarPdf, gerarPlanilha, lerData, categoria } from "../viagem/relatorio.js";
+import { linhasPlanilha, montarXls, limpar } from "../viagem/planilha.js";
 import { lerComprovante, validar } from "../viagem/leitor.js";
 import { montarPdf, infoJpeg, quebrarLinhas } from "../viagem/pdf.js";
 
@@ -19,6 +20,21 @@ const pdf = new TextDecoder("latin1").decode(montarPdf({ destino: "Cuiabá", est
 assert(pdf.startsWith("%PDF-1.4") && pdf.trimEnd().endsWith("%%EOF") && /\/Count 2\b/.test(pdf) && pdf.includes("/DCTDecode"), "PDF has report page + photo page");
 const xref = Number(pdf.match(/startxref\n(\d+)/)[1]);
 assert(pdf.slice(xref, xref + 4) === "xref", "PDF xref offset is right");
+
+// ---- planilha do financeiro ----
+assert(limpar(" ConectCar - Tag (Pedágio): nº 1!  ") === "ConectCar Tag Pedágio n 1", "forbidden characters removed: " + limpar(" ConectCar - Tag (Pedágio): nº 1!  "));
+const relP = { destino: "Cuiabá", estado: "MT", quem: "Pr. Elias", saida: "2026-10-15", retorno: "2026-10-19", dataRelatorio: "2026-11-23", centroCusto: "Missões",
+  itens: [{ n: 2, data: "2026-10-16", doc: "92487", cnpj: "93209765054047", favorecido: "WMS Supermercados do Brasil Ltda", obs: "Para dinâmica", despesa: "Alimentação", valor: 25.98 },
+          { n: 1, data: "2026-10-15", doc: "30384.261013-0037", cnpj: "", favorecido: "Aeropark Estacionamento", despesa: "Estacionamento", valor: 110.95 }] };
+let lp = linhasPlanilha(relP, { financeiro: { categorias: { "Alimentação": "Despesas de Viagem" } } });
+assert(lp.length === 2 && lp[0].competencia === "2026-10-15" && lp[0].valor === -110.95 && lp[0].descricao === "Estacionamento viagem Cuiabá MT, Ref Doc 30384.261013 0037"
+  && lp[1].categoria === "Despesas de Viagem" && lp[1].documento === "93209765054047" && lp[1].centroCusto === "Missões"
+  && lp[1].observacoes === "Relatório de viagem Cuiabá MT 15/10 a 19/10/2026, Pr. Elias, Para dinâmica" && lp[1].pagamento === "2026-10-16", "spreadsheet rows: " + JSON.stringify(lp));
+assert(linhasPlanilha(relP, { financeiro: { pagamento: "vazio" } })[0].pagamento === "" && linhasPlanilha(relP, { financeiro: { pagamento: "fechamento" } })[0].pagamento === "2026-11-23", "payment date options");
+const xb = montarXls(lp);
+assert(xb.length % 512 === 0 && xb.length >= 512 * 10 && [0xd0, 0xcf, 0x11, 0xe0].every((b, i) => xb[i] === b), "xls is an OLE2 file");
+const ascii = new TextDecoder("utf-16le").decode(xb) + new TextDecoder("utf-16le").decode(xb.slice(1));
+assert(ascii.includes("Data de Competência") && ascii.includes("CNPJ/CPF Cliente/Fornecedor") && ascii.includes("Orientações") && ascii.includes("Workbook"), "xls has the template headers and both sheets");
 
 // ---- webhook da Green API ----
 const wh = (messageData, id = Math.random().toString(36), chat = "5565999990000@c.us") =>
@@ -45,16 +61,21 @@ r = await lerComprovante(clienteFalso({ stop_reason: "refusal", content: [] }), 
 assert(r.lancamentos.length === 0 && r.problema, "refusal becomes a friendly problem");
 r = validar({ lancamentos: [{ data: "15/10", documento: "1", favorecido: "X", despesa: "Lanche", valor: -1 }, { data: "2026-10-15", documento: "", favorecido: "Y", despesa: "Lanche", valor: "10.5" }] });
 assert(r.lancamentos.length === 1 && r.lancamentos[0].despesa === "Outros" && r.lancamentos[0].valor === 10.5, "validation drops bad values and unknown categories");
+r = validar({ lancamentos: [
+  { data: "2026-10-15", documento: "143135", cnpj: "46539282000126", chave_acesso: "3526 1048 5392 8200 0126 6500 1000 1431 3510 0497 2522", favorecido: "Posto", despesa: "Abastecimento", valor: 258.26 },
+  { data: "2026-10-16", documento: "92487", cnpj: "93.209.765/0540-47", chave_acesso: "", favorecido: "WMS", despesa: "Alimentação", valor: 25.98 },
+  { data: "2026-10-16", documento: "1", cnpj: "123", chave_acesso: "", favorecido: "X", despesa: "Outros", valor: 1 }] });
+assert(r.lancamentos[0].cnpj === "48539282000126" && r.lancamentos[1].cnpj === "93209765054047" && r.lancamentos[2].cnpj === "", "CNPJ from access key wins over a smudged print; invalid CNPJ dropped");
 
 // ---- conversa completa (simulada) ----
 const VIAJANTE = { telefones: ["65 99999-0000"], nome: "Pr. Elias Torres Rosa", cargo: "Diretor de Missões Sul, Sudeste e Centro Oeste",
   visto_nome: "Pr. Joel Moreira dos Santos", visto_cargo: "Diretor Nacional de Missões" };
 const LEITURAS = {
-  "https://x/posto.jpg": [{ data: "2026-10-15", doc: "143135", favorecido: "Auto Posto Avenida Guará", despesa: "Abastecimento", valor: 258.26 }],
-  "https://x/dois.jpg": [{ data: "2026-10-15", doc: "53400", favorecido: "Arcos Dourados Comercio de Alimentos", despesa: "Alimentação", valor: 92.8 },
-                         { data: "2026-10-16", doc: "92487", favorecido: "WMS Supermercados do Brasil Ltda", despesa: "Alimentação", valor: 25.98 }],
+  "https://x/posto.jpg": [{ data: "2026-10-15", doc: "143135", cnpj: "11222333000181", favorecido: "Auto Posto Avenida Guará", despesa: "Abastecimento", valor: 258.26 }],
+  "https://x/dois.jpg": [{ data: "2026-10-15", doc: "53400", cnpj: "11222333000181", favorecido: "Arcos Dourados Comercio de Alimentos", despesa: "Alimentação", valor: 92.8 },
+                         { data: "2026-10-16", doc: "92487", cnpj: "11222333000181", favorecido: "WMS Supermercados do Brasil Ltda", despesa: "Alimentação", valor: 25.98 }],
   "https://x/voucher.pdf": [{ data: "2026-10-19", doc: "30384.261013-0037", favorecido: "Aeropark Estacionamento", despesa: "Estacionamento", valor: 110.95 }],
-  "https://x/mc2.jpg": [{ data: "2026-10-19", doc: "127875", favorecido: "Arcos Dourados Comercio de Alimentos", despesa: "Alimentação", valor: 92.8 }],
+  "https://x/mc2.jpg": [{ data: "2026-10-19", doc: "127875", cnpj: "11222333000181", favorecido: "Arcos Dourados Comercio de Alimentos", despesa: "Alimentação", valor: 92.8 }],
   "https://x/borrado.jpg": [],
 };
 function cenario() {
@@ -66,7 +87,7 @@ function cenario() {
     ia: { ler: async a => {
       leituras.push(a);
       if (!a.arquivo && /lanche/.test(a.texto)) return { lancamentos: [{ data: "2026-10-18", doc: "", favorecido: "Lanche", despesa: "Alimentação", valor: 10 }], problema: "" };
-      if (!a.arquivo) return { lancamentos: [{ data: "2026-10-19", doc: "QOX2H61", favorecido: "ConectCar - Tag de Pedágio", despesa: "Pedágio", valor: 56.08 }], problema: "" };
+      if (!a.arquivo) return { lancamentos: [{ data: "2026-10-19", doc: "QOX2H61", cnpj: "11222333000181", favorecido: "ConectCar - Tag de Pedágio", despesa: "Pedágio", valor: 56.08 }], problema: "" };
       const l = LEITURAS[a.url];
       return l.length ? { lancamentos: l, problema: "" } : { lancamentos: [], problema: "A foto está borrada." };
     } },
@@ -144,7 +165,15 @@ function cenario() {
 
   await s.manda(txt("prévia"));
   const prev = s.enviados.filter(e => e.url);
-  assert(prev.length === 2 && prev[0].url.startsWith("https://w/r/") && /Prévia/.test(prev[0].msg) && prev[1].url.startsWith("https://w/a/"), "preview PDF + original PDF voucher sent");
+  assert(prev.length === 3 && prev[0].url.startsWith("https://w/r/") && /Prévia/.test(prev[0].msg) && prev[1].url.startsWith("https://w/a/")
+    && prev[2].url.startsWith("https://w/p/") && prev[2].nome.endsWith(".xls"), "preview: PDF + original PDF voucher + spreadsheet");
+  assert(/Sem CNPJ: nº 5/.test(prev[2].msg) && /centro de custo/i.test(prev[2].msg), "spreadsheet caption points out missing CNPJ and cost center: " + prev[2].msg);
+  await s.manda(txt("corrigir 5 cnpj 11.222.333/0001-99"));
+  assert(/não é válido/.test(s.ultima()), "invalid CNPJ refused");
+  await s.manda(txt("corrigir 5 cnpj 11.222.333/0001-81"));
+  await s.manda(txt("centro de custo Missões"));
+  await s.manda(txt("planilha"));
+  assert(s.enviados.at(-1).url.startsWith("https://w/p/") && !/Sem CNPJ|Sem centro/.test(s.enviados.at(-1).msg), "spreadsheet command: " + s.enviados.at(-1).msg);
 
   await s.manda(txt("fechar"));
   assert(/resultados da viagem/i.test(s.ultima()), "closing asks for the trip results text");
@@ -162,8 +191,11 @@ function cenario() {
 
   await s.manda(txt("relatórios"));
   assert(s.ultima().includes("Cuiabá – MT") && s.ultima().includes("636,87"), "history lists closed report");
+  const xls = await gerarPlanilha(s.ctx.store, relId);
+  assert(xls.nome === "Importacao financeiro - Cuiaba - 15-10-2026.xls" && xls.xls[0] === 0xd0 && xls.xls[1] === 0xcf, "closed report has an .xls (OLE2) spreadsheet");
+  assert(s.enviados.some(e => e.url?.startsWith("https://w/p/") && e.nome === xls.nome), "spreadsheet sent on close");
   await s.manda(txt("reenviar 1"));
-  assert(s.enviados.at(-1).url === rel.url.replace(/\?t=.*/, "?t=x"), "resend closed report");
+  assert(s.enviados.at(-2).url === rel.url.replace(/\?t=.*/, "?t=x") && s.enviados.at(-1).url.startsWith("https://w/p/"), "resend closed report and spreadsheet");
 }
 
 {

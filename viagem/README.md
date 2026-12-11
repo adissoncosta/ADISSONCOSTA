@@ -1,6 +1,6 @@
 # Relatório de Despesas de Viagem pelo WhatsApp
 
-O viajante manda a **foto da nota ou do recibo** (ou o PDF) pelo WhatsApp. O Claude lê o comprovante e faz o **lançamento no relatório**, no mesmo layout do *Relatório de Despesas de Viagem* usado hoje: DATA · Nº DOC. · FAVORECIDO · DESPESA · VALOR, com sub-total, valor adiantado, troco/devolver, custo total, resultados da viagem e vistos. No fim, `fechar` devolve o **PDF pronto para imprimir e assinar**, com as fotos dos comprovantes nas páginas seguintes.
+O viajante manda a **foto da nota ou do recibo** (ou o PDF) pelo WhatsApp. O Claude lê o comprovante e faz o **lançamento no relatório**, no mesmo layout do *Relatório de Despesas de Viagem* usado hoje: DATA · Nº DOC. · FAVORECIDO · DESPESA · VALOR, com sub-total, valor adiantado, troco/devolver, custo total, resultados da viagem e vistos. No fim, `fechar` devolve o **PDF pronto para imprimir e assinar**, com as fotos dos comprovantes nas páginas seguintes, e a **planilha de importação do sistema financeiro** (`.xls`, no formato da *PLANILHA MODELO - SIM 2026*) já preenchida, uma linha por lançamento.
 
 ```
 Viajante: nova viagem
@@ -32,6 +32,7 @@ Viajante: fechar
 Robô:     Escreva o texto de "Descrever os resultados da viagem" (ou pular)
 Viajante: Viagem para Cuiabá IDPB Fogo e Glória para participar do COMAE…
 Robô:     📄 Relatorio de Despesas de Viagem - Cuiaba - 15-10-2026.pdf
+          📊 Importacao financeiro - Cuiaba - 15-10-2026.xls
           ✅ Relatório fechado. Imprima, assine e entregue com os comprovantes originais.
 ```
 
@@ -49,6 +50,27 @@ Robô:     📄 Relatorio de Despesas de Viagem - Cuiaba - 15-10-2026.pdf
 - **Prévia** a qualquer momento e **histórico** dos relatórios fechados, com reenvio do PDF.
 - **Comprovantes em PDF** (voucher, extrato) vão junto com o relatório, como arquivos separados; as fotos entram dentro do PDF do relatório, uma por página.
 
+## Planilha do sistema financeiro
+
+Vai junto com o PDF no `fechar`, na `prévia` e no `reenviar`, ou sozinha com `planilha`. É um `.xls` com as abas **Dados** e **Orientações** do modelo, com os mesmos formatos de célula (datas `dd/mm/yyyy`, valor `#,##0.00`, texto `@`) e sem fórmulas:
+
+| Coluna | Preenchida com | Exemplo |
+|---|---|---|
+| Data de Competência | Data da despesa | 16/10/2026 |
+| Data de Vencimento | Data da despesa | 16/10/2026 |
+| Data de Pagamento | Data da despesa (configurável, veja `financeiro.pagamento`) | 16/10/2026 |
+| Valor | Valor **negativo** (despesa), como no modelo | -25,98 |
+| Categoria | A despesa, ou a categoria do plano de contas configurada em `financeiro.categorias` | Alimentação |
+| Descrição | Despesa + viagem + nº do documento | Alimentação viagem Cuiabá MT, Ref NF 92487 |
+| Cliente/Fornecedor | Favorecido | WMS Supermercados do Brasil Ltda |
+| CNPJ/CPF | CNPJ do emitente, só números (validado; nas NFC-e é conferido pela chave de acesso) | 93209765054047 |
+| Centro de Custo | `centro de custo …` da viagem ou `financeiro.centro_custo` | Missões |
+| Observações | Relatório, período, quem viajou e a observação do lançamento | Relatório de viagem Cuiabá MT 15/10 a 19/10/2026, Pr. Elias Torres Rosa e Esposa, Para dinâmica com pastores |
+
+- Os caracteres proibidos pelas orientações do modelo (`' " ! @ # % ¨ & * ( ) ª º § + _ - ? ° [ { } ] : ;`) são trocados por espaço, e os espaços sobrando são tirados.
+- A legenda da planilha avisa quais lançamentos ficaram **sem CNPJ** (ex.: voucher de estacionamento) e se falta o **centro de custo**. Corrija com `corrigir 5 cnpj 00.000.000/0000-00` e `centro de custo Missões`.
+- Se o sistema recusar uma categoria, configure `financeiro.categorias` com os nomes exatos do plano de contas.
+
 ## Comandos no WhatsApp
 
 | Mensagem | O que faz |
@@ -62,8 +84,11 @@ Robô:     📄 Relatorio de Despesas de Viagem - Cuiaba - 15-10-2026.pdf
 | `destino Cuiabá MT`, `motivo …`, `quem …`, `saída 15/10`, `retorno 19/10` | Corrige o cabeçalho |
 | `adiantado 500` | Valor adiantado (calcula troco/devolver) |
 | `resultados …` | Texto de "Descrever os resultados da viagem" |
-| `prévia` | Manda o PDF como está agora |
-| `fechar` | Finaliza e manda o relatório em PDF |
+| `corrigir 5 cnpj 12.345.678/0001-95` | CNPJ do fornecedor na planilha (`corrigir 5 cnpj não` apaga) |
+| `centro de custo Missões` | Centro de custo da planilha desta viagem |
+| `prévia` | Manda o PDF e a planilha como estão agora |
+| `planilha` | Só a planilha de importação do financeiro (.xls) |
+| `fechar` | Finaliza e manda o relatório em PDF e a planilha |
 | `relatórios` / `reenviar 2` | Relatórios fechados / manda um de novo |
 | `cancelar viagem` | Descarta o relatório em andamento (pede SIM) |
 | `ajuda` | Menu |
@@ -84,6 +109,7 @@ WhatsApp ──(Green API, webhook)──▶ Worker /whatsapp ──▶ Durable 
 | `relatorio.js` | Conversa, lançamentos, correções, fechamento e histórico |
 | `leitor.js` | Leitura do comprovante com o Claude (instruções, esquema JSON e validação) |
 | `pdf.js` | PDF no layout do relatório modelo (sem dependências) e páginas dos comprovantes |
+| `planilha.js` | Planilha `.xls` de importação do sistema financeiro (BIFF8, sem dependências) |
 | `whatsapp.js` | Green API: leitura de texto, foto e documento; o envio é o do emissor de NFS-e |
 | `../tests/viagem.test.mjs` | Testes com WhatsApp e Claude simulados (`npm run test:viagem`) |
 
@@ -111,7 +137,12 @@ JSON com quem pode usar e o que sai nas assinaturas do relatório:
     "cargo": "Diretor de Missões Sul, Sudeste e Centro Oeste",
     "quem": "Pr. Elias Torres Rosa e Esposa",
     "visto_nome": "Pr. Joel Moreira dos Santos",
-    "visto_cargo": "Diretor Nacional de Missões"
+    "visto_cargo": "Diretor Nacional de Missões",
+    "financeiro": {
+      "centro_custo": "Missões",
+      "pagamento": "despesa",
+      "categorias": { "Alimentação": "Alimentação", "Pedágio": "Pedágio", "Estacionamento": "Estacionamento" }
+    }
   }
 ]
 ```
@@ -122,6 +153,9 @@ JSON com quem pode usar e o que sai nas assinaturas do relatório:
 | `nome`, `cargo` | Bloco de assinatura do viajante (à direita) |
 | `quem` | Opcional. Sugestão para o campo QUEM (o viajante responde `1` para usar) |
 | `visto_nome`, `visto_cargo` | Bloco VISTOS (quem aprova) |
+| `financeiro.centro_custo` | Opcional. Centro de custo padrão da planilha (a viagem pode trocar com `centro de custo …`) |
+| `financeiro.pagamento` | Opcional. Data de Pagamento: `despesa` (padrão, a data da nota), `fechamento` (o dia do `fechar`) ou `vazio` |
+| `financeiro.categorias` | Opcional. Troca a despesa pela categoria do plano de contas (ex.: `{"Pedágio": "Pedágios e Estacionamentos"}`) |
 
 ### 4. Publicar (GitHub Actions + Cloudflare)
 
@@ -152,7 +186,7 @@ Do WhatsApp autorizado, mande `oi`: a resposta é o menu.
 
 - Só os números de `VIAGEM_VIAJANTES` são atendidos; o resto é ignorado sem resposta.
 - O webhook só é aceito com o `VIAGEM_WEBHOOK_TOKEN`.
-- Os PDFs e comprovantes só abrem por links assinados (HMAC com o `VIAGEM_WEBHOOK_TOKEN`), que o Green API usa para mandar o arquivo no WhatsApp.
+- Os PDFs, as planilhas e os comprovantes só abrem por links assinados (HMAC com o `VIAGEM_WEBHOOK_TOKEN`), que o Green API usa para mandar o arquivo no WhatsApp.
 - As fotos ficam no Durable Object da sua conta Cloudflare. `cancelar viagem` apaga as fotos do relatório descartado; as dos relatórios fechados ficam para o `reenviar`.
 - As fotos são enviadas à API da Anthropic só para a leitura.
 - A leitura pode errar: confira cada lançamento na resposta e use `corrigir` antes de `fechar`.

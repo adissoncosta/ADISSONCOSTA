@@ -17,7 +17,7 @@ Na pasta `nfse/` fica um emissor de nota fiscal de serviço. O pedido chega pelo
 
 ## Relatório de despesas de viagem pelo WhatsApp
 
-Na pasta `viagem/` fica o controlador de relatórios de viagem. O viajante manda a foto da nota ou do recibo pelo WhatsApp, o Claude lê e faz o lançamento no relatório modelo, e no fim volta o PDF pronto para assinar, com os comprovantes anexados. Veja [viagem/README.md](viagem/README.md).
+Na pasta `viagem/` fica o controlador de relatórios de viagem. O viajante manda a foto da nota ou do recibo pelo WhatsApp, o Claude lê e faz o lançamento no relatório modelo, e no fim voltam o PDF pronto para assinar, com os comprovantes anexados, e a planilha `.xls` de importação do sistema financeiro já preenchida. Veja [viagem/README.md](viagem/README.md).
 
 ## Rodar
 

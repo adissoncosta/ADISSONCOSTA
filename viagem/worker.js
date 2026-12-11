@@ -1,12 +1,13 @@
 // Cloudflare Worker do Relatório de Despesas de Viagem pelo WhatsApp.
 //   POST /whatsapp        → webhook da Green API (mensagens, fotos e PDFs recebidos)
 //   GET  /r/{id}.pdf?t=…  → PDF do relatório (link assinado que o Green API baixa para mandar no WhatsApp)
+//   GET  /p/{id}.xls?t=…  → planilha de importação do sistema financeiro (.xls)
 //   GET  /a/{id}?t=…      → comprovante original (PDF) que vai junto com o relatório
 //   GET  /                → situação do serviço
 // O webhook exige o segredo WEBHOOK_TOKEN no cabeçalho Authorization (Bearer) ou em ?token=.
 import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
-import { receberMensagem, gerarPdf, lerArquivo, viajantes } from "./relatorio.js";
+import { receberMensagem, gerarPdf, gerarPlanilha, lerArquivo, viajantes } from "./relatorio.js";
 import { lerComprovante } from "./leitor.js";
 import * as wa from "./whatsapp.js";
 
@@ -40,7 +41,7 @@ export class Relatorios extends DurableObject {
       },
       ia: { ler: args => lerComprovante(client, args) },
       baixar,
-      link: async (tipo, id) => `${base}/${tipo}/${id}${tipo === "r" ? ".pdf" : ""}?t=${await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)}`,
+      link: async (tipo, id) => `${base}/${tipo}/${id}${tipo === "r" ? ".pdf" : tipo === "p" ? ".xls" : ""}?t=${await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)}`,
       agora: () => Date.now(),
     };
   }
@@ -48,6 +49,10 @@ export class Relatorios extends DurableObject {
   async pdf(id) {
     const r = await gerarPdf(this.ctx.storage, id);
     return r && { bytes: r.pdf, nome: r.nome };
+  }
+  async planilha(id) {
+    const r = await gerarPlanilha(this.ctx.storage, id);
+    return r && { bytes: r.xls, nome: r.nome, mime: "application/vnd.ms-excel" };
   }
   async comprovante(id) {
     const a = await lerArquivo(this.ctx.storage, id);
@@ -74,11 +79,11 @@ export default {
       try { qtd = viajantes(env).length; } catch { faltam.push("VIAJANTES válido"); }
       return json({ servico: "Relatório de Despesas de Viagem pelo WhatsApp", viajantes: qtd, faltam });
     }
-    const arq = url.pathname.match(/^\/(r|a)\/([a-f0-9]{16})(?:\.pdf)?$/);
+    const arq = url.pathname.match(/^\/(r|a|p)\/([a-f0-9]{16})(?:\.pdf|\.xls)?$/);
     if (req.method === "GET" && arq) {
       const [, tipo, id] = arq;
       if (!env.WEBHOOK_TOKEN || url.searchParams.get("t") !== await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)) return json({ erro: "não autorizado" }, 401);
-      const r = tipo === "r" ? await relatorios(env).pdf(id) : await relatorios(env).comprovante(id);
+      const r = tipo === "r" ? await relatorios(env).pdf(id) : tipo === "p" ? await relatorios(env).planilha(id) : await relatorios(env).comprovante(id);
       if (!r) return json({ erro: "não encontrado" }, 404);
       return new Response(r.bytes, { headers: {
         "Content-Type": r.mime || "application/pdf",

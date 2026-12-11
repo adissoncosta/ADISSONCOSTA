@@ -14,6 +14,8 @@
 import { valor as lerValor, telefone as lerTelefone, agoraBrasilia } from "../nfse/documentos.js";
 import { CATEGORIAS } from "./leitor.js";
 import { montarPdf, diaMes, dataBr, reais, ordenarItens, totais } from "./pdf.js";
+import { linhasPlanilha, montarXls } from "./planilha.js";
+import { documento as lerDocumento } from "../nfse/documentos.js";
 
 const MAX_ARQUIVO = 8 * 1024 * 1024;
 const PEDACO = 1_000_000;                  // o Durable Object guarda até 2 MB por valor
@@ -85,12 +87,14 @@ export const AJUDA = nome => [
   "*nova viagem* – começa um relatório (pergunto destino, motivo, datas)",
   "*lançar 56,08 pedágio ConectCar 19/10* – lançamento sem foto",
   "*lista* – lançamentos e total",
-  "*corrigir 3 valor 25,90* – também _data_, _doc_, _favorecido_, _despesa_, _obs_",
+  "*corrigir 3 valor 25,90* – também _data_, _doc_, _cnpj_, _favorecido_, _despesa_, _obs_",
   "*apagar 3* – tira o lançamento nº 3",
   "*destino Cuiabá MT*, *motivo …*, *quem …*, *saída 15/10*, *retorno 19/10*, *adiantado 500*",
   "*resultados …* – o texto de \"Descrever os resultados da viagem\"",
-  "*prévia* – manda o PDF como está agora",
-  "*fechar* – finaliza e manda o relatório em PDF",
+  "*centro de custo Missões* – centro de custo da planilha do financeiro",
+  "*prévia* – manda o PDF e a planilha como estão agora",
+  "*planilha* – só a planilha de importação do financeiro (.xls)",
+  "*fechar* – finaliza e manda o relatório em PDF e a planilha",
   "*relatórios* – relatórios já fechados (_reenviar 2_ manda de novo)",
   "*cancelar viagem* – descarta o relatório em andamento",
 ].join("\n");
@@ -260,6 +264,15 @@ export async function receberMensagem(ctx, msg) {
     if (v.etapa) await responder(pergunta(v, viajante));
     return;
   }
+  if ((m = texto.match(/^centro\s+de\s+custos?\s*:?\s+(.+)$/i))) {
+    v.centroCusto = m[1].trim(); await salvar();
+    return responder(`Centro de custo da planilha: ${v.centroCusto}.`);
+  }
+  if (/^(planilha|xls|excel|planilha do financeiro)$/i.test(texto)) {
+    if (!v.itens.length) return responder("O relatório ainda não tem lançamentos. Mande a foto de uma nota ou recibo.");
+    const rel = await guardarRelatorio(ctx, tel, v, viajante, hoje, true);
+    return enviarPlanilha(ctx, tel, rel);
+  }
   const cab = editarCabecalho(v, texto, hoje, viajante);
   if (cab) {
     if (cab.erro) return responder(cab.erro);
@@ -349,17 +362,23 @@ function corrigir(it, campo, val, v, hoje) {
   if (c === "valor") { const n = lerValor(val); if (!n) return "Não entendi o valor. Exemplo: _corrigir 3 valor 25,90_"; it.valor = n; return null; }
   if (c === "data") { const d = lerData(val, Number((it.data || v.saida || hoje).slice(0, 4)), hoje); if (!d) return "Não entendi a data. Exemplo: _corrigir 3 data 16/10_"; it.data = d; return null; }
   if (/^(doc|documento|numero|n|nf|nota)$/.test(c)) { it.doc = val; return null; }
+  if (/^(cnpj|cpf)$/.test(c)) {
+    if (/^(nao|n|sem|nenhum|apagar)$/.test(semAcento(val))) { it.cnpj = ""; return null; }
+    const d = lerDocumento(val);
+    if (!d) return "Esse CNPJ/CPF não é válido. Confira os números.";
+    it.cnpj = d.numero; return null;
+  }
   if (/^(favorecido|nome|empresa|fornecedor|loja)$/.test(c)) { it.favorecido = val; return null; }
   if (/^(despesa|categoria|tipo)$/.test(c)) { const k = categoria(val); if (!k) return `Use uma destas: ${CATEGORIAS.join(", ")}.`; it.despesa = k; return null; }
   if (/^(obs|observacao)$/.test(c)) { it.obs = val; return null; }
-  return "O que corrigir? Use _valor_, _data_, _doc_, _favorecido_, _despesa_ ou _obs_. Ex.: _corrigir 3 valor 25,90_";
+  return "O que corrigir? Use _valor_, _data_, _doc_, _cnpj_, _favorecido_, _despesa_ ou _obs_. Ex.: _corrigir 3 valor 25,90_";
 }
 
 // Acrescenta um lançamento lido; devolve o texto de confirmação
 function adicionar(v, l, comprovanteId, obs) {
   const rep = v.itens.find(x => Math.abs(x.valor - l.valor) < 0.005 && ((l.doc && x.doc === l.doc) || (l.data && x.data === l.data && semAcento(x.favorecido) === semAcento(l.favorecido))));
   if (rep) return `⚠️ Parece repetido: já está lançado como nº ${rep.n} (${rep.favorecido}, R$ ${reais(rep.valor)}). Não lancei de novo. Se for outra despesa, mande _lançar ${reais(l.valor)} ${l.despesa.toLowerCase()} ${l.favorecido}_.`;
-  const it = { n: v.proximo++, data: l.data || "", doc: l.doc || "", favorecido: l.favorecido || "", despesa: l.despesa || "Outros", valor: l.valor, obs: obs || "", comprovante: comprovanteId };
+  const it = { n: v.proximo++, data: l.data || "", doc: l.doc || "", cnpj: l.cnpj || "", favorecido: l.favorecido || "", despesa: l.despesa || "Outros", valor: l.valor, obs: obs || "", comprovante: comprovanteId };
   v.itens.push(it);
   const avisos = [];
   if (!it.data) avisos.push(`⚠️ Não achei a data. Mande _corrigir ${it.n} data 15/10_.`);
@@ -430,11 +449,34 @@ export async function gerarPdf(store, relId) {
 const nomeArquivo = rel => `Relatorio de Despesas de Viagem - ${rel.destino || "viagem"} - ${dataBr(rel.saida).replace(/\//g, "-") || "sem data"}.pdf`
   .normalize("NFD").replace(/[̀-ͯ]/g, "");
 
+async function guardarRelatorio(ctx, tel, v, viajante, hoje, previa) {
+  const relId = novoId();
+  const rel = { ...dadosPdf(v, viajante, hoje), tel, relId, previa: !!previa, etapa: null, financeiro: viajante.financeiro || {} };
+  await ctx.store.put(K.relatorio(relId), rel);
+  return rel;
+}
+
+const nomePlanilha = rel => nomeArquivo(rel).replace(/^Relatorio de Despesas de Viagem/, "Importacao financeiro").replace(/\.pdf$/, ".xls");
+
+// Planilha de importação do sistema financeiro (uma linha por lançamento), já guardada em K.relatorio
+export async function gerarPlanilha(store, relId) {
+  const rel = await store.get(K.relatorio(relId));
+  if (!rel) return null;
+  return { xls: montarXls(linhasPlanilha(rel, { financeiro: rel.financeiro })), nome: nomePlanilha(rel) };
+}
+
+async function enviarPlanilha(ctx, tel, rel) {
+  const semCnpj = rel.itens.filter(i => !i.cnpj).map(i => i.n);
+  const legenda = `📊 Planilha de importação do financeiro: ${rel.itens.length} lançamentos, R$ ${reais(totais(rel).subtotal)}`
+    + (semCnpj.length ? `\nSem CNPJ: nº ${semCnpj.join(", ")} (se precisar: _corrigir ${semCnpj[0]} cnpj 00.000.000/0000-00_)` : "")
+    + (rel.centroCusto || rel.financeiro?.centro_custo ? "" : "\nSem centro de custo (se precisar: _centro de custo Missões_)");
+  return ctx.wa.arquivo(tel, await ctx.link("p", rel.relId), nomePlanilha(rel), legenda);
+}
+
 async function enviarPdf(ctx, tel, v, viajante, hoje, previa) {
   if (!v.itens.length && previa) return ctx.wa.texto(tel, "O relatório ainda não tem lançamentos. Mande a foto de uma nota ou recibo.");
-  const relId = novoId();
-  const rel = { ...dadosPdf(v, viajante, hoje), tel, relId, previa: !!previa, etapa: null };
-  await ctx.store.put(K.relatorio(relId), rel);
+  const rel = await guardarRelatorio(ctx, tel, v, viajante, hoje, previa);
+  const relId = rel.relId;
   const t = totais(rel);
   const legenda = `${previa ? "👀 Prévia do relatório" : "📄 Relatório de Despesas de Viagem"}: ${rel.destino}${rel.estado ? " – " + rel.estado : ""}\n${rel.itens.length} lançamentos · Total R$ ${reais(t.subtotal)}`
     + (rel.adiantado ? `\nAdiantado R$ ${reais(rel.adiantado)} · ${t.resultado >= 0 ? "devolver" : "a receber"} R$ ${reais(Math.abs(t.resultado))}` : "");
@@ -446,6 +488,7 @@ async function enviarPdf(ctx, tel, v, viajante, hoje, previa) {
     const ext = c.mime === "application/pdf" ? "pdf" : c.mime.split("/")[1];
     await ctx.wa.arquivo(tel, await ctx.link("a", c.id), `Comprovante ${its.map(i => i.n).join("-")}.${ext}`, `Comprovante do lançamento ${its.map(i => "nº " + i.n).join(", ")}`);
   }
+  await enviarPlanilha(ctx, tel, rel);
   return rel;
 }
 
@@ -470,5 +513,6 @@ async function reenviar(ctx, tel, n) {
   const h = hist[n - 1];
   if (!h) return ctx.wa.texto(tel, "Não achei esse relatório. Mande *relatórios* para ver a lista.");
   const rel = await ctx.store.get(K.relatorio(h.relId));
-  return ctx.wa.arquivo(tel, await ctx.link("r", h.relId), nomeArquivo(rel || h), `📄 ${h.destino} · R$ ${reais(h.total)}`);
+  await ctx.wa.arquivo(tel, await ctx.link("r", h.relId), nomeArquivo(rel || h), `📄 ${h.destino} · R$ ${reais(h.total)}`);
+  if (rel) await enviarPlanilha(ctx, tel, rel);
 }
