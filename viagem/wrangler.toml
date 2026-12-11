@@ -1,0 +1,16 @@
+# Relatório de Despesas de Viagem pelo WhatsApp (Cloudflare Worker). Publicar: npm install && npx wrangler deploy (nesta pasta)
+# Segredos (npx wrangler secret put NOME): ANTHROPIC_API_KEY, GREENAPI_INSTANCE, GREENAPI_TOKEN, GREENAPI_URL,
+#   WEBHOOK_TOKEN e VIAJANTES (JSON com os viajantes; veja viagem/README.md)
+name = "relatorio-viagem"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Relatórios, lançamentos e fotos dos comprovantes (Durable Object com SQLite, incluso no plano gratuito)
+[[durable_objects.bindings]]
+name = "RELATORIOS"
+class_name = "Relatorios"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relatorios"]

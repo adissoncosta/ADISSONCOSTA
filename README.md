@@ -15,6 +15,10 @@ Página única (HTML/CSS/JS, sem dependências) para achar passagens aéreas pro
 
 Na pasta `nfse/` fica um emissor de nota fiscal de serviço. O pedido chega pelo WhatsApp, a nota é emitida pela Focus NFe no padrão nacional e o PDF volta pelo WhatsApp. Veja [nfse/README.md](nfse/README.md).
 
+## Relatório de despesas de viagem pelo WhatsApp
+
+Na pasta `viagem/` fica o controlador de relatórios de viagem. O viajante manda a foto da nota ou do recibo pelo WhatsApp, o Claude lê e faz o lançamento no relatório modelo, e no fim volta o PDF pronto para assinar, com os comprovantes anexados. Veja [viagem/README.md](viagem/README.md).
+
 ## Rodar
 
 Abra `index.html` no navegador.

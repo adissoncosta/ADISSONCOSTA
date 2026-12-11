@@ -1,0 +1,84 @@
+# Publica o Relatório de Despesas de Viagem pelo WhatsApp (viagem/) no Cloudflare Workers.
+# Segredos do repositório (Settings → Secrets and variables → Actions), veja viagem/README.md:
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ANTHROPIC_API_KEY, GREENAPI_INSTANCE, GREENAPI_TOKEN,
+#   GREENAPI_URL, VIAGEM_WEBHOOK_TOKEN e VIAGEM_VIAJANTES (JSON com os viajantes)
+# Sem eles, só roda os testes e avisa o que falta.
+name: Relatório de viagem
+
+on:
+  push:
+    branches: [claude/sharp-bohr-wqgykn, main]
+    paths: ["viagem/**", "nfse/whatsapp.js", "nfse/documentos.js", "tests/viagem.test.mjs", ".github/workflows/viagem.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    name: Testar e publicar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+        working-directory: viagem
+      - name: Testes do relatório
+        run: node tests/viagem.test.mjs
+      - name: Conferir segredos
+        id: segredos
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GREENAPI_INSTANCE: ${{ secrets.GREENAPI_INSTANCE }}
+          GREENAPI_TOKEN: ${{ secrets.GREENAPI_TOKEN }}
+          GREENAPI_URL: ${{ secrets.GREENAPI_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.VIAGEM_WEBHOOK_TOKEN }}
+          VIAJANTES: ${{ secrets.VIAGEM_VIAJANTES }}
+        run: |
+          node -e '
+            const obrig = ["CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","ANTHROPIC_API_KEY","GREENAPI_INSTANCE","GREENAPI_TOKEN","WEBHOOK_TOKEN","VIAJANTES"];
+            const faltam = obrig.filter(n => !process.env[n]);
+            const fs = require("fs");
+            if (process.env.VIAJANTES) { try { JSON.parse(process.env.VIAJANTES); } catch { faltam.push("VIAGEM_VIAJANTES (JSON inválido)"); } }
+            if (faltam.length) {
+              console.log("::warning::Relatório de viagem não publicado. Faltam os segredos: " + faltam.join(", ") + " (veja viagem/README.md).");
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "ok=false\n");
+            } else {
+              const nomes = ["ANTHROPIC_API_KEY","GREENAPI_INSTANCE","GREENAPI_TOKEN","GREENAPI_URL","WEBHOOK_TOKEN","VIAJANTES"];
+              fs.writeFileSync(process.env.RUNNER_TEMP + "/viagem.json", JSON.stringify(Object.fromEntries(nomes.filter(n => process.env[n]).map(n => [n, process.env[n].trim()]))));
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "ok=true\n");
+            }'
+      - name: Publicar no Cloudflare
+        id: deploy
+        if: steps.segredos.outputs.ok == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: viagem
+      - name: Enviar segredos ao servidor
+        if: steps.segredos.outputs.ok == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: viagem
+          command: secret bulk ${{ runner.temp }}/viagem.json
+      - name: Conferir o serviço publicado
+        if: steps.segredos.outputs.ok == 'true'
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          curl -fsS "$URL/" | tee /tmp/r.json; echo
+          {
+            echo "### Relatório de viagem publicado"
+            echo "Endereço: \`$URL\`"
+            echo
+            echo "- Webhook da Green API: \`$URL/whatsapp\` (token do webhook = VIAGEM_WEBHOOK_TOKEN)"
+          } >> "$GITHUB_STEP_SUMMARY"
