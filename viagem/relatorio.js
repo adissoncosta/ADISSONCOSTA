@@ -90,7 +90,7 @@ export const AJUDA = nome => [
   "Para acrescentar uma observação, escreva na legenda: _obs para dinâmica com pastores_",
   "",
   "*nova viagem* – começa um relatório (pergunto destino, motivo, datas)",
-  "*lançar 56,08 pedágio ConectCar 19/10* – lançamento sem foto",
+  "*lançar 56,08 pedágio ConectCar 19/10* – lançamento sem foto (ou para a foto que eu não consegui ler)",
   "*lista* – lançamentos e total",
   "*corrigir 3 valor 25,90* – também _data_, _doc_, _favorecido_, _despesa_, _obs_",
   "*apagar 3* – tira o lançamento nº 3",
@@ -219,7 +219,7 @@ export async function receberMensagem(ctx, msg) {
   if (v.etapa === "cancelar") {
     v.etapa = null;
     if (SIM.test(texto)) {
-      for (const c of v.comprovantes) await apagarArquivo(store, c.id);
+      for (const c of [...v.comprovantes, ...(v.fotoManual ? [v.fotoManual] : [])]) await apagarArquivo(store, c.id);
       await store.delete(K.viagem(tel));
       return responder("Relatório descartado. Mande *nova viagem* quando quiser.");
     }
@@ -257,10 +257,23 @@ export async function receberMensagem(ctx, msg) {
     await salvar();
     return responder(`✏️ Corrigido:\n${linhaItem(it)}\n\n${resumoTotal(v)}`);
   }
+  if (/^(descartar|apagar|cancelar)\s+(a\s+)?foto$/i.test(texto)) {
+    if (!v.fotoManual) return responder("Não há foto esperando preenchimento.");
+    await apagarArquivo(ctx.store, v.fotoManual.id);
+    delete v.fotoManual; await salvar();
+    return responder("🗑️ Foto descartada.");
+  }
   if ((m = texto.match(/^lan[çc]ar\s+(.+)$/is))) {
     const r = await ctx.ia.ler({ arquivo: null, texto: m[1], viagem: v, hoje });
     if (!r.lancamentos.length) return responder(r.problema || "Não entendi. Exemplo: _lançar 56,08 pedágio ConectCar 19/10_");
-    const linhas = r.lancamentos.map(l => adicionar(v, l, null, null));
+    const foto = v.fotoManual;
+    const linhas = r.lancamentos.map(l => adicionar(v, l, foto?.id || null, foto?.obs || null));
+    if (foto && v.itens.some(i => i.comprovante === foto.id)) {
+      v.comprovantes.push({ id: foto.id, mime: foto.mime });
+      delete v.fotoManual;
+      await arquivarComprovante(ctx, { viajante, viagem: v, arqId: foto.id, mime: foto.mime, itens: v.itens.filter(i => i.comprovante === foto.id) })
+        .catch(e => console.error("drive:", e.message));
+    }
     if (!v.etapa) v.etapa = ORDEM.find(c => !v[c]) || null;
     await salvar();
     await responder(linhas.join("\n\n") + "\n\n" + resumoTotal(v));
@@ -281,6 +294,9 @@ export async function receberMensagem(ctx, msg) {
     const falta = ORDEM.find(c => !v[c]);
     if (falta) { v.etapa = falta; await salvar(); return responder("Antes de fechar, falta um dado do cabeçalho.\n" + pergunta(v, viajante)); }
     if (!v.itens.length) return responder("O relatório ainda não tem lançamentos. Mande a foto de uma nota ou recibo.");
+    if (v.fotoManual) return responder("Antes de fechar, preencha à mão a foto que não consegui ler: _lançar 25,98 alimentação WMS Supermercados 16/10_ (ou *descartar foto*).");
+    const inc = incompletos(v);
+    if (inc.length) return responder("✍️ Antes de fechar, preencha à mão o que não consegui ler: " + inc.join(", ") + ".\nEx.: _corrigir " + v.itens.find(i => faltando(i).length).n + " data 15/10_ ou _corrigir … favorecido Nome da loja_");
     if (!v.descricao) {
       v.etapa = "resultados"; await salvar();
       return responder("Para fechar, escreva o texto de *Descrever os resultados da viagem* (o que foi feito em cada dia, forma de pagamento, como fazer o reembolso).\nOu responda *pular* para deixar em branco.");
@@ -371,6 +387,13 @@ export function corrigir(it, campo, val, v, hoje) {
 }
 
 // Acrescenta um lançamento lido → { item, repetido, avisos: ["sem_data" | "fora_periodo"] }
+// O que a leitura não trouxe e o viajante precisa preencher à mão
+export const faltando = it => [!it.data && "data", !it.favorecido && "favorecido"].filter(Boolean);
+const NOMES_FALTA = { data: "a data", favorecido: "quem recebeu (favorecido)" };
+export const textoFalta = campos => campos.map(c => NOMES_FALTA[c]).join(" e ");
+// Lançamentos incompletos, para travar o envio: "nº 3 (a data)"
+export const incompletos = v => v.itens.filter(i => faltando(i).length).map(i => `nº ${i.n} (${textoFalta(faltando(i))})`);
+
 export function lancar(v, l, comprovanteId, obs) {
   const rep = v.itens.find(x => Math.abs(x.valor - l.valor) < 0.005 && ((l.doc && x.doc === l.doc) || (l.data && x.data === l.data && semAcento(x.favorecido) === semAcento(l.favorecido))));
   if (rep) return { repetido: rep, lido: l, avisos: [] };
@@ -380,6 +403,7 @@ export function lancar(v, l, comprovanteId, obs) {
   const avisos = [];
   if (!it.data) avisos.push("sem_data");
   else if (foraDoPeriodo(v, it.data)) avisos.push("fora_periodo");
+  if (!it.favorecido) avisos.push("sem_favorecido");
   return { item: it, avisos };
 }
 // Cabeçalho tirado das notas: saída e retorno pelas datas, destino pela cidade que mais aparece.
@@ -415,7 +439,8 @@ function adicionar(v, l, comprovanteId, obs) {
   const r = lancar(v, l, comprovanteId, obs);
   if (r.repetido) { const rep = r.repetido; return `⚠️ Parece repetido: já está lançado como nº ${rep.n} (${rep.favorecido}, R$ ${reais(rep.valor)}). Não lancei de novo. Se for outra despesa, mande _lançar ${reais(l.valor)} ${l.despesa.toLowerCase()} ${l.favorecido}_.`; }
   const it = r.item;
-  const avisos = r.avisos.map(a => a === "sem_data" ? `⚠️ Não achei a data. Mande _corrigir ${it.n} data 15/10_.`
+  const avisos = r.avisos.map(a => a === "sem_data" ? `✍️ Não consegui ler a data. Preencha à mão: _corrigir ${it.n} data 15/10_`
+    : a === "sem_favorecido" ? `✍️ Não consegui ler quem recebeu. Preencha à mão: _corrigir ${it.n} favorecido Nome da loja_`
     : `⚠️ A data ${dataBr(it.data)} está fora do período da viagem. Se estiver errada: _corrigir ${it.n} data 16/10_.`);
   return `✅ *Lançado nº ${it.n}*\n${diaMes(it.data) || "sem data"} · ${it.doc ? "Doc " + it.doc : "sem nº de documento"}\n${it.favorecido}${it.obs ? " - " + it.obs : ""}\n${it.despesa} · *R$ ${reais(it.valor)}*` + (avisos.length ? "\n" + avisos.join("\n") : "");
 }
@@ -443,10 +468,16 @@ async function receberComprovante(ctx, v, msg, viajante, hoje) {
     console.error("leitura:", e.message);
     return responder("Não consegui ler o comprovante agora. Tente mandar de novo daqui a pouco.");
   }
-  if (!r.lancamentos.length) return responder("🤔 " + (r.problema || "Não encontrei nenhuma despesa nesse comprovante.") + "\nSe preferir, lance à mão: _lançar 25,98 alimentação WMS Supermercados 16/10_");
-
   const id = novoId();
   await salvarArquivo(ctx.store, id, baixado.bytes, mime, msg.arquivo.nome || "");
+  if (!r.lancamentos.length) {
+    // não deu para ler: guarda a foto e pede os dados à mão; o próximo "lançar" fica ligado a ela
+    if (v.fotoManual) await apagarArquivo(ctx.store, v.fotoManual.id);
+    v.fotoManual = { id, mime, nome: msg.arquivo.nome || "", obs };
+    return responder("🤔 " + (r.problema || "Não consegui ler esse comprovante.")
+      + "\n\n✍️ *Preencha à mão* para eu lançar com esta foto. Mande o valor, o tipo de despesa, quem recebeu e a data, assim:\n_lançar 25,98 alimentação WMS Supermercados 16/10_"
+      + "\n\nSe a foto não for de uma despesa, mande *descartar foto*.");
+  }
   const linhas = r.lancamentos.map(l => adicionar(v, l, id, obs));
   if (v.itens.some(i => i.comprovante === id)) {
     v.comprovantes.push({ id, mime });

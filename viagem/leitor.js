@@ -54,7 +54,8 @@ Regras:
 - Um comprovante normalmente é UM lançamento. Se a imagem tiver vários comprovantes diferentes (ex.: dois cupons lado a lado), devolva um lançamento para cada.
 - Extrato de pedágio ou de tag com várias passagens: UM lançamento com o total do período, com a data da última passagem que ainda caia dentro da viagem.
 - Se a mensagem do viajante disser algo sobre a despesa (categoria, valor, data), siga o que ele disse.
-- Se não for um comprovante de despesa, estiver ilegível, ou faltar o valor, devolva a lista vazia e explique em "problema" em uma frase curta, em português, dizendo o que o viajante pode fazer. Caso contrário, "problema" é "".
+- Se não for um comprovante de despesa, estiver ilegível, ou faltar o valor, devolva a lista vazia e diga em "problema", em poucas palavras e em português, o que impediu a leitura (ex.: "a foto está tremida", "o valor está cortado", "não parece um comprovante"). Não dê instruções: o sistema pede ao viajante que preencha à mão. Caso contrário, "problema" é "".
+- Se conseguir ler o valor mas não a data ou quem recebeu, lance assim mesmo e deixe vazio o que não leu: o viajante completa à mão.
 - Não invente dados: o que não estiver no comprovante fica vazio (exceto o ano da data).`;
 
 const TIPOS_IMAGEM = ["image/jpeg", "image/png", "image/gif", "image/webp"];

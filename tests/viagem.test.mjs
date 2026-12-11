@@ -157,13 +157,20 @@ function cenario() {
   assert(/Lançado nº 4/.test(s.ultima()), "same value, other receipt number is not a duplicate");
 
   await s.manda(foto("https://x/borrado.jpg"));
-  assert(/borrada/.test(s.ultima()) && /lançar/.test(s.ultima()), "unreadable photo explains and suggests manual entry");
+  assert(/borrada/.test(s.ultima()) && /Preencha à mão/.test(s.ultima()) && /lançar/.test(s.ultima()) && s.dados.get("viagem:5565999990000").fotoManual, "unreadable photo is kept and manual data is requested");
+  await s.manda(txt("fechar"));
+  assert(/preencha à mão a foto/.test(s.ultima()), "cannot close while the unreadable photo waits for manual data");
+  await s.manda(txt("descartar foto"));
+  assert(/descartada/.test(s.ultima()) && !s.dados.get("viagem:5565999990000").fotoManual, "unreadable photo can be discarded");
+  await s.manda(foto("https://x/borrado.jpg"));
 
   await s.manda(wh({ typeMessage: "documentMessage", fileMessageData: { downloadUrl: "https://x/voucher.pdf", mimeType: "application/pdf", fileName: "voucher.pdf" } }));
   assert(/Lançado nº 5/.test(s.ultima()) && s.ultima().includes("110,95"), "PDF voucher is read");
 
   await s.manda(txt("lançar 56,08 pedágio ConectCar 19/10"));
   assert(/Lançado nº 6/.test(s.ultima()) && s.ultima().includes("Pedágio") && s.ultima().includes("636,87"), "manual entry through the reader: " + s.ultima());
+  const vv = s.dados.get("viagem:5565999990000");
+  assert(!vv.fotoManual && vv.itens.find(i => i.n === 6).comprovante && vv.comprovantes.some(c => c.id === vv.itens.find(i => i.n === 6).comprovante), "manual entry is linked to the unreadable photo");
 
   await s.manda(txt("corrigir 1 valor 258,00"));
   assert(s.ultima().includes("258,00") && s.ultima().includes("636,61"), "fix value");
@@ -197,7 +204,7 @@ function cenario() {
   const relId = rel.url.match(/\/r\/([a-f0-9]+)/)[1];
   const g = await gerarPdf(s.ctx.store, relId);
   const pdfTxt = new TextDecoder("latin1").decode(g.pdf);
-  assert(/\/Count 4\b/.test(pdfTxt), "report PDF: 1 report page + 3 photo pages (JPEGs only)");
+  assert(/\/Count 5\b/.test(pdfTxt), "report PDF: 1 report page + 4 photo pages (JPEGs only, including the hand-filled one)");
   const hex = s => [...new TextEncoder().encode(s)].map(c => c.toString(16).padStart(2, "0")).join("");
   assert(pdfTxt.includes("<" + hex("636,87") + ">") && pdfTxt.includes("<" + hex("Pr. Joel Moreira dos Santos") + ">"), "PDF has total and approver");
 

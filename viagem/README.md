@@ -11,7 +11,8 @@ O WhatsApp continua como opção: quem preferir manda as fotos para o número do
 **Página do viajante** (`/v/<código>`, um link fixo por pessoa, sem senha):
 
 1. **Dados da viagem**: destino (`Cuiabá MT` já separa cidade e estado), motivo, quem viajou, saída, retorno e valor adiantado. Salva sozinho.
-2. **Notas e recibos**: botão de foto (várias de uma vez) ou PDF; a foto é reduzida no próprio celular antes de subir. Campo opcional de observação (ex.: _para dinâmica com pastores_). **A foto sobe na hora e a leitura acontece no servidor**: o lançamento aparece sozinho, mesmo que o pastor feche o site. Se a API falhar, tenta de novo em 1 e 2 minutos; se a foto não for comprovante ou estiver ilegível, ela fica na lista com o motivo e os botões *Tentar de novo*, *Lançar à mão* e *Descartar*. Não dá para enviar o relatório com foto ainda sendo lida ou sem leitura.
+2. **Notas e recibos**: botão de foto (várias de uma vez) ou PDF; a foto é reduzida no próprio celular antes de subir. Campo opcional de observação (ex.: _para dinâmica com pastores_). **A foto sobe na hora e a leitura acontece no servidor**: o lançamento aparece sozinho, mesmo que o pastor feche o site. Se a API falhar, tenta de novo em 1 e 2 minutos.
+   - **Quando não dá para ler, o site pede o preenchimento à mão**: a nota ilegível aparece com o motivo, o botão *Ver foto* e um formulário (data, valor, despesa, favorecido, nº doc.); *Lançar com esta foto* cria o lançamento ligado à mesma foto. Se só uma parte não foi lida (ex.: a data ou quem recebeu), o lançamento é feito e o cartão pede o que faltou. O relatório só pode ser enviado com tudo preenchido.
    - **Destino, estado, saída e retorno saem das notas** quando o pastor não os preencheu: as datas da primeira e da última nota, e a cidade que mais aparece nas notas (no empate, a que não aparece logo no começo, que costuma ser a cidade de onde ele saiu). O que ele digitar não é trocado.
 3. **Lançamentos**: cada nota lida vira um cartão editável (data, nº doc., favorecido, despesa, valor, obs), com *Ver foto* e *Apagar*, avisos de data fora do período e o total. *+ Lançar sem foto* para pedágio, táxi etc.
 4. **Resultados da viagem**: o texto do relatório.
@@ -45,7 +46,7 @@ Relatórios de Viagem/
 
 - **Diretores** ou **Supervisores** pela mesma regra da categoria da planilha (cargo com "Diretor" → Diretores; `financeiro.categoria` com "MISSIONÁRIOS" → Missionários). Uma pasta por pastor.
 - A pasta da viagem nasce *Em andamento - desde …* com a primeira nota e é renomeada com período e destino quando o relatório é enviado; o PDF final entra nela.
-- Toda foto recebida vai para lá, inclusive as que não puderam ser lidas (*Não lido - …*). Foto repetida não vai de novo. Vale para o site e para o WhatsApp.
+- Toda foto lançada vai para lá; a que não pôde ser lida vai quando o pastor preenche os dados à mão (já com o nome certo). Foto repetida ou descartada não vai. Vale para o site e para o WhatsApp.
 - O envio fica numa fila: se o Google falhar, tenta de novo (1, 2, 4… minutos); se o acesso expirar, guarda tudo e manda quando você reconectar. O painel mostra o que não deu para enviar.
 - Permissão pedida ao Google: só `drive.file`, ou seja, o sistema só vê e mexe nos arquivos e pastas que ele mesmo criou. Se você apagar uma pasta, ela é recriada no próximo envio.
 
@@ -57,7 +58,8 @@ Relatórios de Viagem/
   - **DESPESA**: Abastecimento, Alimentação, Hospedagem, Estacionamento, Pedágio, Transporte, Passagem, Material ou Outros.
   - **VALOR**: o total pago (nunca os "tributos aproximados").
 - **Uma foto com vários cupons** vira vários lançamentos. Um extrato de pedágio com várias passagens vira um lançamento com o total.
-- **Avisa** quando a nota parece repetida (não lança de novo), quando a data cai fora do período da viagem e quando a foto está ilegível (sugere lançar à mão).
+- **Avisa** quando a nota parece repetida (não lança de novo) e quando a data cai fora do período da viagem.
+- **Pede o preenchimento à mão** quando não consegue ler: foto ilegível fica guardada e o próximo `lançar 25,98 alimentação WMS 16/10` é ligado a ela; data ou favorecido que não deu para ler são pedidos com `corrigir`. O `fechar` só passa com tudo preenchido.
 - **Legenda da foto**: começando com `obs`, vira observação no favorecido (`WMS Supermercados do Brasil Ltda - Para dinâmica com pastores`). Qualquer outra legenda é uma dica para a leitura (ex.: _isso foi pedágio_).
 - **Pode começar direto pela foto**: se não houver relatório aberto, ele abre um, lança a nota e pergunta o cabeçalho.
 - **Prévia** a qualquer momento e **histórico** dos relatórios fechados, com reenvio do PDF.
@@ -98,6 +100,7 @@ Tipo de despesa → início da descrição: Abastecimento → DESPESA COM COMBUS
 | `lista` | Lançamentos em ordem de data e o total |
 | `corrigir 3 valor 25,90` | Também `data 16/10`, `doc 92487`, `favorecido …`, `despesa Alimentação`, `obs …` |
 | `apagar 3` | Tira o lançamento nº 3 |
+| `descartar foto` | Descarta a foto que não pôde ser lida (quando ela não é de uma despesa) |
 | `destino Cuiabá MT`, `motivo …`, `quem …`, `saída 15/10`, `retorno 19/10` | Corrige o cabeçalho |
 | `adiantado 500` | Valor adiantado (calcula troco/devolver) |
 | `resultados …` | Texto de "Descrever os resultados da viagem" |

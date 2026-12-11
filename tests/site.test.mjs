@@ -112,6 +112,32 @@ const lixo = j.recebido;
 await processarFila(ctx);
 j = await corpo(await req(V + "falha/" + lixo, { method: "DELETE" }));
 assert(j.viagem.falhas.length === 0 && !dados.has("arq:" + lixo) && (await req(V + "comprovante/" + lixo)).status === 404, "discarded photo is deleted");
+
+// não deu para ler → o viajante preenche à mão, ligado à mesma foto
+proximas.push(() => ({ lancamentos: [], problema: "A foto está escura." }));
+j = await corpo(await req(V + "comprovante?obs=" + encodeURIComponent("Café da equipe"), { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } }));
+const escura = j.recebido;
+await processarFila(ctx);
+r = await req(V + "falha/" + escura + "/preencher", { method: "POST", json: { valor: "18,50", despesa: "Alimentação" } });
+assert(r.status === 400 && /quem recebeu, data/.test((await corpo(r)).erro), "manual fill asks for the missing fields");
+j = await corpo(await req(V + "falha/" + escura + "/preencher", { method: "POST", json: { valor: "18,50", despesa: "Alimentação", favorecido: "Padaria Pão Quente", data: "2026-10-17", doc: "321" } }));
+let man = j.viagem.itens.find(i => i.favorecido === "Padaria Pão Quente");
+assert(j.viagem.falhas.length === 0 && man && man.valor === 18.5 && man.comprovante === escura && man.obs === "Café da equipe" && man.faltando.length === 0
+  && (await req(V + "comprovante/" + escura)).status === 200, "hand-filled entry is linked to the photo");
+await req(V + "item/" + man.n, { method: "DELETE" });
+
+// leitura parcial: lança e pede o que faltou
+proximas.push(() => ({ lancamentos: [{ data: "", doc: "55", cnpj: "", favorecido: "", despesa: "Alimentação", valor: 7 }], problema: "" }));
+await req(V + "comprovante", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } });
+await processarFila(ctx);
+j = await corpo(await req(V + "estado"));
+const parc = j.viagem.itens.find(i => i.doc === "55");
+assert(parc && parc.faltando.join() === "data,favorecido", "partly read entry lists what to fill by hand");
+r = await req(V + "enviar", { method: "POST" });
+assert(r.status === 400 && new RegExp("nº " + parc.n + " \\(a data e quem recebeu").test((await corpo(r)).erro), "cannot send until the missing fields are filled");
+j = await corpo(await req(V + "item/" + parc.n, { method: "PATCH", json: { data: "2026-10-17", favorecido: "Lanchonete" } }));
+assert(j.viagem.itens.find(i => i.n === parc.n).faltando.length === 0, "filling in clears the request");
+await req(V + "item/" + parc.n, { method: "DELETE" });
 r = await req(V + "comprovante", { method: "POST", body: new Uint8Array([1, 2]), headers: { "Content-Type": "text/html" } });
 assert(r.status === 400, "other file types refused");
 j = await corpo(await req(V + "estado"));
@@ -139,7 +165,7 @@ await req(VA + "descartar", { method: "POST" });
 
 j = await corpo(await req(V + "lancar", { method: "POST", json: { data: "2026-10-19", valor: "56,08", despesa: "Pedágio", doc: "QOX2H61", favorecido: "ConectCar - Tag de Pedágio" } }));
 const nm = j.lancados[0].n;
-assert(nm === 3 && j.viagem.total === 82.06, "manual entry");
+assert(nm > 1 && j.lancados.length === 1 && j.viagem.total === 82.06, "manual entry");
 r = await req(V + "lancar", { method: "POST", json: { valor: "abc", despesa: "Pedágio" } });
 assert(r.status === 400, "manual entry needs value and category");
 

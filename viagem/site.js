@@ -13,7 +13,7 @@ import { assinar, iguais } from "./cripto.js";
 import {
   K, viajantes, novaViagem, lancar, corrigir, salvarArquivo, apagarArquivo, lerArquivo, novoId, base64, dadosPdf,
   pdfDe, gerarPdf, gerarPlanilha, guardarRelatorio, registrarEnviado, nomeArquivo, UFS, ORDEM, semAcento, foraDoPeriodo, MAX_ARQUIVO, totais, ordenarItens,
-  preencherPelasNotas,
+  preencherPelasNotas, faltando, incompletos,
 } from "./relatorio.js";
 import { CATEGORIAS } from "./leitor.js";
 import { arquivarComprovante, concluirConexao, desconectar, driveConfigurado, situacaoDrive, urlConectar } from "./drive.js";
@@ -64,7 +64,7 @@ function vistaViagem(v) {
     adiantado: v.adiantado || 0, descricao: v.descricao || "",
     itens: [...v.itens].sort((a, b) => (a.data || "9").localeCompare(b.data || "9") || a.n - b.n).map(i => ({
       n: i.n, data: i.data, doc: i.doc, favorecido: i.favorecido, despesa: i.despesa, valor: i.valor, obs: i.obs || "",
-      comprovante: i.comprovante || null, foraDoPeriodo: foraDoPeriodo(v, i.data),
+      comprovante: i.comprovante || null, foraDoPeriodo: foraDoPeriodo(v, i.data), faltando: faltando(i),
     })),
     total: totais(v).subtotal,
     falta: ORDEM.filter(c => !v[c]),
@@ -111,10 +111,10 @@ export async function processarFila(ctx, limite = 25) {
       if (falha === "erro") {
         pend.tentativas = (pend.tentativas || 0) + 1;
         if (pend.tentativas < TENTATIVAS) { pend.espera = ctx.agora() + 60e3 * pend.tentativas; tentarDepois = true; }
-        else { v.pendentes.splice(pos, 1); v.falhas.push({ id: p.id, nome: p.nome, problema: "Não consegui ler esta foto agora. Toque em Tentar de novo ou lance à mão." }); }
+        else { v.pendentes.splice(pos, 1); v.falhas.push({ id: p.id, nome: p.nome, mime: a?.mime || "", obs: p.obs || "", problema: "Não consegui ler esta foto agora." }); }
       } else {
         v.pendentes.splice(pos, 1);
-        if (falha || !lido.lancamentos.length) { v.falhas.push({ id: p.id, nome: p.nome, problema: falha || lido.problema || "Não encontrei nenhuma despesa nesta foto." }); if (a) arquivar = []; }
+        if (falha || !lido.lancamentos.length) v.falhas.push({ id: p.id, nome: p.nome, mime: a?.mime || "", obs: p.obs || "", problema: falha || lido.problema || "Não consegui ler esta nota." });
         else {
           const res = lido.lancamentos.map(l => lancar(v, l, p.id, p.obs));
           if (res.some(x => x.item)) { v.comprovantes.push({ id: p.id, mime: a.mime }); preencherPelasNotas(v); arquivar = res.filter(x => x.item).map(x => x.item); }
@@ -221,9 +221,28 @@ async function rotaViajante(ctx, req, token, resto) {
     return json({ recebido: id, viagem: vistaViagem(v) }, 202);
   }
 
-  if ((r = resto.match(/^falha\/([a-f0-9]{16})(\/tentar)?$/))) {
+  if ((r = resto.match(/^falha\/([a-f0-9]{16})(\/tentar|\/preencher)?$/))) {
     const i = (v?.falhas || []).findIndex(f => f.id === r[1]);
     if (i < 0) return erro("Não encontrado.", 404);
+    // a leitura falhou: o viajante preenche à mão e o lançamento fica ligado à foto
+    if (m === "POST" && r[2] === "/preencher") {
+      const c = await req.json().catch(() => ({}));
+      const val = lerValor(c.valor);
+      const dados = { data: /^\d{4}-\d{2}-\d{2}$/.test(c.data || "") ? c.data : "", valor: val, despesa: String(c.despesa || ""),
+        favorecido: String(c.favorecido || "").trim().slice(0, 120), doc: String(c.doc || "").trim().slice(0, 40), cnpj: "" };
+      const falta = [!dados.valor && "valor", !CATEGORIAS.includes(dados.despesa) && "tipo de despesa", !dados.favorecido && "quem recebeu", !dados.data && "data"].filter(Boolean);
+      if (falta.length) return erro("Preencha: " + falta.join(", ") + ".");
+      const f = v.falhas[i];
+      const x = lancar(v, dados, f.id, String(c.obs ?? f.obs ?? "").slice(0, 200));
+      if (x.repetido) return erro(`Parece repetido: já está lançado como nº ${x.repetido.n}.`);
+      v.falhas.splice(i, 1);
+      const mime = f.mime || (await lerArquivo(store, f.id))?.mime || "image/jpeg";
+      v.comprovantes.push({ id: f.id, mime });
+      preencherPelasNotas(v);
+      await salvar();
+      await arquivarComprovante(ctx, { viajante: vj, viagem: v, arqId: f.id, mime, itens: [x.item] }).catch(e => console.error("drive:", e.message));
+      return json({ lancados: [{ n: x.item.n, avisos: x.avisos }], viagem: vistaViagem(v) });
+    }
     const [f] = v.falhas.splice(i, 1);
     if (m === "POST" && r[2]) { v.pendentes.push({ id: f.id, nome: f.nome, obs: "", enviado: ctx.agora() }); await salvar(); await enfileirar(ctx, chave); }
     else if (m === "DELETE" && !r[2]) { await apagarArquivo(store, f.id); await salvar(); }
@@ -275,6 +294,8 @@ async function rotaViajante(ctx, req, token, resto) {
     if (v?.pendentes?.length) return erro(`Aguarde: ainda estou lendo ${v.pendentes.length === 1 ? "1 foto" : v.pendentes.length + " fotos"}.`);
     if (v?.falhas?.length) return erro(`${v.falhas.length === 1 ? "Uma foto não pôde ser lida" : v.falhas.length + " fotos não puderam ser lidas"}: tente de novo, lance à mão ou descarte antes de enviar.`);
     if (!v || !v.itens.length) return erro("O relatório ainda não tem lançamentos.");
+    const inc = incompletos(v);
+    if (inc.length) return erro("Preencha à mão o que não consegui ler: " + inc.join(", ") + ".");
     const falta = ORDEM.filter(c => !v[c]);
     if (falta.length) return erro("Preencha o cabeçalho: " + falta.map(f => ({ destino: "destino", estado: "estado", motivo: "motivo", quem: "quem", saida: "saída", retorno: "retorno" })[f]).join(", ") + ".");
     v.dataRelatorio = hoje;

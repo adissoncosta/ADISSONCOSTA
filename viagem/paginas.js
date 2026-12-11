@@ -240,13 +240,7 @@ function desenhar(v) {
     el("button", { type: "button", onclick: async () => { try { desenhar((await api(base + "avisos/lidos", { method: "POST" })).viagem); } catch (e) { mostrarFalha(e.message); } } }, "OK"))] : []);
   $("lendo").replaceChildren(
     ...(vv.pendentes || []).map(p => el("div", { class: "item lendo" }, "⏳ Lendo " + (p.nome ? "“" + p.nome + "”" : "a foto") + "… o lançamento aparece aqui sozinho.")),
-    ...(vv.falhas || []).map(f => el("div", { class: "item alerta" },
-      el("div", { class: "aviso" }, "🤔 " + f.problema),
-      el("div", { class: "acoes" },
-        el("a", { class: "botao", href: base + "comprovante/" + f.id, target: "_blank", rel: "noopener noreferrer" }, "Ver foto"),
-        el("button", { type: "button", onclick: () => falha(f, "tentar") }, "Tentar de novo"),
-        el("button", { type: "button", onclick: () => { falha(f, "descartar"); $("manual").open = true; $("mValor").focus(); } }, "Lançar à mão"),
-        el("button", { class: "perigo", type: "button", onclick: () => falha(f, "descartar") }, "Descartar")))));
+    ...(vv.falhas || []).map(cartaoFalha));
   const lista = $("itens");
   const esperando = (vv.pendentes || []).length;
   if (!vv.itens.length) { lista.replaceChildren(esperando ? "" : el("p", { class: "dica" }, "Nenhum lançamento ainda. Fotografe a primeira nota.")); }
@@ -261,7 +255,7 @@ function vigiar(esperando) {
   clearTimeout(vigia);
   if (!esperando) return;
   vigia = setTimeout(async () => {
-    const digitando = document.activeElement && document.activeElement.closest && document.activeElement.closest("#itens, #manual");
+    const digitando = document.activeElement && document.activeElement.closest && document.activeElement.closest("#itens, #manual, #lendo");
     if (digitando) return vigiar(esperando);
     try { const e = await api(base + "estado"); desenhar(e.viagem); } catch (err) { vigiar(esperando); }
   }, 3000);
@@ -271,18 +265,51 @@ async function falha(f, acao) {
   catch (e) { mostrarFalha(e.message); }
 }
 
+// Nota que não deu para ler: pede os dados à mão, ligados à mesma foto
+const rascunhos = {};
+function cartaoFalha(f) {
+  const c = {
+    data: el("input", { type: "date" }), valor: el("input", { inputMode: "decimal", placeholder: "25,98" }),
+    despesa: el("select", {}, el("option", { value: "" }, "—"), ...estado.categorias.map(x => el("option", { value: x }, x))),
+    favorecido: el("input", { placeholder: "Nome da loja, posto, hotel…" }), doc: el("input", { placeholder: "opcional" }),
+  };
+  // o que já foi digitado sobrevive às atualizações automáticas da tela
+  const rasc = rascunhos[f.id] ||= {};
+  for (const k in c) { if (rasc[k]) c[k].value = rasc[k]; c[k].addEventListener("input", () => rasc[k] = c[k].value); c[k].addEventListener("change", () => rasc[k] = c[k].value); }
+  const msg = el("div");
+  const lancarFoto = async () => {
+    const dados = {}; for (const k in c) dados[k] = c[k].value;
+    try { desenhar((await api(base + "falha/" + f.id + "/preencher", { method: "POST", json: dados })).viagem); mostrarFalha(""); }
+    catch (e) { msg.replaceChildren(el("div", { class: "erro" }, e.message)); }
+  };
+  return el("div", { class: "item alerta" },
+    el("div", { class: "aviso" }, "✍️ Não consegui ler esta nota" + (f.problema ? ": " + f.problema.replace(/[.]$/, "").replace(/^./, x => x.toLowerCase()) : "") + ". Olhe a foto e preencha os dados abaixo à mão."),
+    el("div", { class: "acoes", style: "margin-bottom:8px" },
+      el("a", { class: "botao", href: base + "comprovante/" + f.id, target: "_blank", rel: "noopener noreferrer" }, "Ver foto"),
+      el("button", { type: "button", onclick: () => falha(f, "tentar") }, "Ler de novo"),
+      el("button", { class: "perigo", type: "button", onclick: () => { if (confirm("Descartar esta foto? Use só se ela não for de uma despesa.")) falha(f, "descartar"); } }, "Descartar")),
+    el("div", { class: "grade" },
+      el("div", {}, el("label", {}, "Data"), c.data),
+      el("div", {}, el("label", {}, "Valor (R$)"), c.valor),
+      el("div", {}, el("label", {}, "Despesa"), c.despesa),
+      el("div", {}, el("label", {}, "Nº doc."), c.doc),
+      el("div", { class: "inteira" }, el("label", {}, "Favorecido (quem recebeu)"), c.favorecido),
+      el("div", { class: "inteira" }, el("button", { class: "principal", type: "button", onclick: lancarFoto }, "Lançar com esta foto"))),
+    msg);
+}
+
 function itemCartao(it) {
   const campo = (rotulo, nome, valor, attrs = {}) => el("div", { class: attrs.inteira ? "inteira" : "" },
     el("label", {}, rotulo),
     nome === "despesa"
       ? el("select", { onchange: e => salvarItem(it.n, { despesa: e.target.value }) }, ...estado.categorias.map(c => el("option", { value: c, selected: c === valor }, c)))
       : el("input", { value: valor ?? "", type: attrs.type || "text", inputMode: attrs.inputmode, onchange: e => salvarItem(it.n, { [nome]: e.target.value }) }));
-  return el("div", { class: "item" + (it.foraDoPeriodo || !it.data ? " alerta" : "") },
+  return el("div", { class: "item" + (it.foraDoPeriodo || (it.faltando || []).length ? " alerta" : "") },
     el("div", { class: "topo" }, el("span", {}, "Nº " + it.n + " · R$ " + reais(it.valor)),
       el("span", { class: "acoes" },
         it.comprovante ? el("a", { class: "botao", href: base + "comprovante/" + it.comprovante, target: "_blank", rel: "noopener noreferrer" }, "Ver foto") : null,
         el("button", { class: "perigo", type: "button", onclick: () => apagarItem(it) }, "Apagar"))),
-    !it.data ? el("div", { class: "aviso" }, "Não achei a data desta nota. Preencha a data.") : null,
+    (it.faltando || []).length ? el("div", { class: "aviso" }, "✍️ Não consegui ler " + it.faltando.map(c => ({ data: "a data", favorecido: "quem recebeu (favorecido)" })[c]).join(" e ") + " desta nota. Preencha abaixo" + (it.comprovante ? " (toque em Ver foto)" : "") + ".") : null,
     it.foraDoPeriodo ? el("div", { class: "aviso" }, "A data " + dataBr(it.data) + " está fora do período da viagem. Confira.") : null,
     el("div", { class: "grade" },
       campo("Data", "data", it.data, { type: "date" }),
@@ -358,6 +385,9 @@ async function enviarRelatorio() {
   const v = estado.viagem;
   if (v && v.pendentes && v.pendentes.length) return mostrarFalha("Aguarde: ainda estou lendo " + (v.pendentes.length === 1 ? "1 foto." : v.pendentes.length + " fotos."));
   if (!v || !v.itens.length) return mostrarFalha("Lance pelo menos uma nota antes de enviar.");
+  if ((v.falhas || []).length) return mostrarFalha("Há nota que não consegui ler: preencha os dados dela à mão (ou descarte, se não for despesa).");
+  const inc = v.itens.filter(i => (i.faltando || []).length);
+  if (inc.length) return mostrarFalha("Preencha à mão o que não consegui ler nos lançamentos nº " + inc.map(i => i.n).join(", ") + ".");
   if (!$("descricao").value.trim() && !confirm("O campo \\"Resultados da viagem\\" está em branco. Enviar assim mesmo?")) return;
   if (!confirm("Enviar o relatório de " + (v.destino || "viagem") + " com " + v.itens.length + " lançamentos (R$ " + reais(v.total) + ") ao financeiro?\\nDepois de enviado, ele não pode mais ser alterado por aqui.")) return;
   $("enviar").disabled = true;
