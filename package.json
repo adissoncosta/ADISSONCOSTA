@@ -3,14 +3,15 @@
   "private": true,
   "description": "Radar de Passagens: página única para achar passagens aéreas promocionais saindo do Brasil",
   "scripts": {
-    "test": "node tests/smoke.js && node tests/worker.test.mjs && node tests/nfse.test.mjs && node tests/viagem.test.mjs && node tests/site.test.mjs",
+    "test": "node tests/smoke.js && node tests/worker.test.mjs && node tests/nfse.test.mjs && node tests/viagem.test.mjs && node tests/site.test.mjs && node tests/drive.test.mjs",
     "test:nfse": "node tests/nfse.test.mjs",
     "test:server": "node tests/worker.test.mjs",
     "test:chromium": "BROWSER=chromium node tests/smoke.js",
     "test:firefox": "BROWSER=firefox node tests/smoke.js",
     "test:webkit": "BROWSER=webkit node tests/smoke.js",
     "test:viagem": "node tests/viagem.test.mjs",
-    "test:site": "node tests/site.test.mjs"
+    "test:site": "node tests/site.test.mjs",
+    "test:drive": "node tests/drive.test.mjs"
   },
   "devDependencies": {
     "playwright": "1.63.0"

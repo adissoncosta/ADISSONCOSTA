@@ -11,6 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
 import { receberMensagem, gerarPdf, lerArquivo, viajantes } from "./relatorio.js";
 import { atenderSite, processarFila } from "./site.js";
+import { processarDrive } from "./drive.js";
 import { assinar } from "./cripto.js";
 import { lerComprovante } from "./leitor.js";
 import * as wa from "./whatsapp.js";
@@ -49,7 +50,11 @@ export class Relatorios extends DurableObject {
     };
   }
   // lê as fotos que o site enfileirou e faz os lançamentos
-  async alarm() { await processarFila(this.ctxRelatorio("")); }
+  async alarm() {
+    const ctx = this.ctxRelatorio("");
+    await processarFila(ctx);
+    await processarDrive(ctx, { gerarPdf: id => gerarPdf(this.ctx.storage, id), lerArquivo: id => lerArquivo(this.ctx.storage, id) });
+  }
   mensagem(msg, base) { return receberMensagem(this.ctxRelatorio(base), msg); }
   // site do viajante e painel do financeiro
   async fetch(req) {

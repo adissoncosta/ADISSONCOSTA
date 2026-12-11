@@ -160,6 +160,11 @@ export const PAGINA_ADMIN = cabecalhoHtml("Painel do financeiro – Relatórios 
     <section class="cartao escondido" id="detalhe"></section>
 
     <section class="cartao">
+      <h2>Google Drive</h2>
+      <div id="drive"></div>
+    </section>
+
+    <section class="cartao">
       <h2>Links dos viajantes</h2>
       <p class="dica" style="margin-top:0">Cada viajante tem um link pessoal para enviar os relatórios. Mande o link para ele pelo WhatsApp. Para trocar um link (se vazou), aumente <code>versao_link</code> do viajante na configuração.</p>
       <div id="viajantes"></div>
@@ -404,7 +409,32 @@ async function iniciar() {
   $("login").classList.add("escondido");
   $("painel").classList.remove("escondido");
   $("sair").classList.remove("escondido");
-  desenharLista(); desenharViajantes();
+  desenharLista(); desenharViajantes(); desenharDrive();
+}
+
+function desenharDrive() {
+  const d = dados.drive || {}, caixa = $("drive");
+  const volta = new URLSearchParams(location.search).get("google");
+  const msg = volta === "ok" ? el("div", { class: "ok" }, "✅ Google Drive conectado. As próximas notas e relatórios vão para lá.")
+    : volta ? el("div", { class: "erro" }, volta) : null;
+  if (volta) history.replaceState(null, "", "/admin");
+  const explica = el("p", { class: "dica" }, "Cada nota recebida e o PDF de cada relatório enviado são guardados em ",
+    el("strong", {}, "Relatórios de Viagem / Diretores ou Supervisores / nome do pastor / viagem"), ".");
+  if (!d.configurado) return caixa.replaceChildren(explica, el("div", { class: "aviso" }, "Falta configurar o acesso ao Google (segredos VIAGEM_GOOGLE_CLIENT_ID e VIAGEM_GOOGLE_CLIENT_SECRET). Veja o README."));
+  const erros = (d.erros || []).slice(-3).reverse();
+  caixa.replaceChildren(msg || "", explica,
+    d.conectado
+      ? el("div", {}, el("p", {}, "✅ Conectado" + (d.desde ? " desde " + new Date(d.desde).toLocaleDateString("pt-BR") : "") + (d.pendentes ? " · " + d.pendentes + " arquivo(s) na fila para enviar" : "") + "."),
+          el("div", { class: "acoes" },
+            d.pasta ? el("a", { class: "botao principal", href: d.pasta, target: "_blank", rel: "noopener noreferrer" }, "Abrir a pasta no Drive") : null,
+            el("button", { type: "button", onclick: desligarDrive }, "Desconectar")))
+      : el("div", {}, d.expirou ? el("div", { class: "aviso" }, "O acesso ao Google expirou ou foi retirado. Conecte de novo; os arquivos que ficaram esperando serão enviados.") : null,
+          el("a", { class: "botao principal", href: "/api/admin/google/conectar" }, "Conectar Google Drive")),
+    erros.length ? el("div", { class: "aviso", style: "margin-top:10px" }, "Não consegui enviar: " + erros.map(e => e.arquivo + " (" + e.erro + ")").join("; ")) : "");
+}
+async function desligarDrive() {
+  if (!confirm("Desconectar o Google Drive? Os arquivos que já estão lá continuam lá.")) return;
+  try { dados.drive = (await api("/api/admin/google/desconectar", { method: "POST" })).drive; desenharDrive(); } catch (e) { mostrarFalha(e.message); }
 }
 function mostrarLogin() {
   $("painel").classList.add("escondido"); $("sair").classList.add("escondido");

@@ -12,6 +12,7 @@
 //   link(caminho, id) → URL assinada para o Green API baixar o PDF,
 //   agora() → ms
 // }
+import { arquivarComprovante, arquivarRelatorio } from "./drive.js";
 import { valor as lerValor, telefone as lerTelefone, agoraBrasilia } from "../nfse/documentos.js";
 import { CATEGORIAS } from "./leitor.js";
 import { montarPdf, diaMes, dataBr, reais, ordenarItens, totais } from "./pdf.js";
@@ -447,8 +448,11 @@ async function receberComprovante(ctx, v, msg, viajante, hoje) {
   const id = novoId();
   await salvarArquivo(ctx.store, id, baixado.bytes, mime, msg.arquivo.nome || "");
   const linhas = r.lancamentos.map(l => adicionar(v, l, id, obs));
-  if (v.itens.some(i => i.comprovante === id)) v.comprovantes.push({ id, mime });
-  else await apagarArquivo(ctx.store, id);
+  if (v.itens.some(i => i.comprovante === id)) {
+    v.comprovantes.push({ id, mime });
+    await arquivarComprovante(ctx, { viajante, viagem: v, arqId: id, mime, itens: v.itens.filter(i => i.comprovante === id) })
+      .catch(e => console.error("drive:", e.message));
+  } else await apagarArquivo(ctx.store, id);
   await responder(linhas.join("\n\n") + "\n\n" + resumoTotal(v) + "\n_Algo errado? Ex.: corrigir " + (v.itens.at(-1)?.n || 1) + " valor 25,90 · apagar " + (v.itens.at(-1)?.n || 1) + "_");
 }
 
@@ -515,6 +519,8 @@ export async function registrarEnviado(ctx, rel, origem) {
   const hist = (await ctx.store.get(K.historico(rel.tel))) || [];
   hist.push({ relId: rel.relId, destino: rel.destino, estado: rel.estado, saida: rel.saida, retorno: rel.retorno, total: totais(rel).subtotal, fechado: rel.dataRelatorio });
   await ctx.store.put(K.historico(rel.tel), hist.slice(-50));
+  // cópia no Google Drive do administrador (se estiver conectado)
+  await arquivarRelatorio(ctx, rel, nomeArquivo(rel)).catch(e => console.error("drive:", e.message));
   // aviso opcional ao administrador pelo WhatsApp
   const adm = lerTelefone(ctx.env.ADMIN_WHATSAPP || "");
   if (adm && ctx.wa) await ctx.wa.texto(adm, `🧾 Novo relatório de viagem enviado por ${rel.assinatura?.nome || rel.quem}: ${rel.destino}${rel.estado ? " – " + rel.estado : ""}, ${rel.itens.length} lançamentos, R$ ${reais(totais(rel).subtotal)}.\nA planilha está no painel do administrador.`).catch(e => console.error("aviso admin:", e.message));

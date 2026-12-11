@@ -1,7 +1,7 @@
 # Relatório de Despesas de Viagem: site, painel do financeiro e WhatsApp (Cloudflare Worker).
 # Publicar: npm install && npx wrangler deploy (nesta pasta)
 # Segredos (npx wrangler secret put NOME): ANTHROPIC_API_KEY, WEBHOOK_TOKEN, ADMIN_SENHA e VIAJANTES (JSON; veja viagem/README.md)
-#   Opcionais (WhatsApp): GREENAPI_INSTANCE, GREENAPI_TOKEN, GREENAPI_URL e ADMIN_WHATSAPP
+#   Opcionais: GREENAPI_INSTANCE, GREENAPI_TOKEN, GREENAPI_URL e ADMIN_WHATSAPP (WhatsApp); GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET (Google Drive)
 name = "relatorio-viagem"
 main = "worker.js"
 compatibility_date = "2026-10-01"

@@ -23,6 +23,31 @@ O WhatsApp continua como opção: quem preferir manda as fotos para o número do
 - **Excel** de um relatório, ou marque vários e **Baixar selecionados (Excel)**: uma planilha só. Depois ele oferece marcar como *importado*.
 - **Detalhes**: categoria e centro de custo do relatório, CNPJ de cada lançamento, a descrição como sai na planilha, a foto de cada comprovante e o PDF.
 - **Links dos viajantes**, com *Copiar link* para mandar a cada pastor.
+- **Google Drive**: conecta a sua conta Google e mostra o botão *Abrir a pasta no Drive*.
+
+## Arquivo no Google Drive
+
+Com o Drive conectado (passo 6 da configuração), cada documento recebido é guardado automaticamente no **seu** Google Drive:
+
+```
+Relatórios de Viagem/
+├─ Diretores/
+│  └─ Pr. Elias Torres Rosa/
+│     └─ 2026-10-15 a 2026-10-19 - Cuiabá MT/
+│        ├─ 2026-10-15 - Nº 1 - Auto Posto Avenida Guará - Abastecimento - R$ 258,26.jpg
+│        ├─ 2026-10-16 - Nº 2 - WMS Supermercados do Brasil Ltda - Alimentação - R$ 25,98.jpg
+│        └─ Relatorio de Despesas de Viagem - Cuiaba - 15-10-2026.pdf
+└─ Supervisores/
+   └─ Pr. José Dirane/
+      └─ Em andamento - desde 2026-11-02/
+         └─ Não lido - IMG_0042.jpg
+```
+
+- **Diretores** ou **Supervisores** pela mesma regra da categoria da planilha (cargo com "Diretor" → Diretores; `financeiro.categoria` com "MISSIONÁRIOS" → Missionários). Uma pasta por pastor.
+- A pasta da viagem nasce *Em andamento - desde …* com a primeira nota e é renomeada com período e destino quando o relatório é enviado; o PDF final entra nela.
+- Toda foto recebida vai para lá, inclusive as que não puderam ser lidas (*Não lido - …*). Foto repetida não vai de novo. Vale para o site e para o WhatsApp.
+- O envio fica numa fila: se o Google falhar, tenta de novo (1, 2, 4… minutos); se o acesso expirar, guarda tudo e manda quando você reconectar. O painel mostra o que não deu para enviar.
+- Permissão pedida ao Google: só `drive.file`, ou seja, o sistema só vê e mexe nos arquivos e pastas que ele mesmo criou. Se você apagar uma pasta, ela é recriada no próximo envio.
 
 ## O que ele faz
 
@@ -98,6 +123,7 @@ Financeiro ── /admin, /api/admin/… (senha) ────┘               �
 | `site.js` | Site: página do viajante, painel do financeiro e suas APIs (login, cookie, limites) e a fila de leitura das fotos (alarme do Durable Object) |
 | `paginas.js` | HTML, CSS e JavaScript das duas páginas |
 | `cripto.js` | Assinaturas HMAC e comparação em tempo constante |
+| `drive.js` | Arquivo no Google Drive: conexão OAuth, pastas, envio e fila com novas tentativas |
 | `relatorio.js` | Conversa, lançamentos, correções, fechamento e histórico |
 | `leitor.js` | Leitura do comprovante com o Claude (instruções, esquema JSON e validação) |
 | `pdf.js` | PDF no layout do relatório modelo (sem dependências) e páginas dos comprovantes |
@@ -105,6 +131,7 @@ Financeiro ── /admin, /api/admin/… (senha) ────┘               �
 | `whatsapp.js` | Green API: leitura de texto, foto e documento; o envio é o do emissor de NFS-e |
 | `../tests/viagem.test.mjs` | Testes com WhatsApp e Claude simulados (`npm run test:viagem`) |
 | `../tests/site.test.mjs` | Testes do site e do painel (`npm run test:site`) |
+| `../tests/drive.test.mjs` | Testes do arquivo no Google Drive, com um Google simulado (`npm run test:drive`) |
 
 ## Configurar (uma vez)
 
@@ -164,6 +191,7 @@ Em *Settings → Secrets and variables → Actions → New repository secret*, c
 | `VIAGEM_ADMIN_SENHA` | A senha do painel do financeiro (pelo menos 12 caracteres). Só você deve saber |
 | `VIAGEM_WEBHOOK_TOKEN` | Opcional. Se não existir, a primeira publicação gera um aleatório e guarda no Cloudflare. Assina os links dos viajantes, o login do painel e os links dos PDFs, e protege o webhook. Trocar ele troca todos os links |
 | `GREENAPI_INSTANCE`, `GREENAPI_TOKEN`, `GREENAPI_URL` | Opcional: dados da instância da Green API |
+| `VIAGEM_GOOGLE_CLIENT_ID`, `VIAGEM_GOOGLE_CLIENT_SECRET` | Opcional: cliente OAuth do Google para o arquivo no Drive (passo 6) |
 | `VIAGEM_ADMIN_WHATSAPP` | Opcional: seu WhatsApp, para receber um aviso a cada relatório enviado |
 | `VIAGEM_VIAJANTES` | O JSON do passo 3 |
 
@@ -182,6 +210,17 @@ No console da Green API, em *Settings* da instância:
 
 Do WhatsApp autorizado, mande `oi`: a resposta é o menu.
 
+### 6. Google Drive (opcional)
+
+Uma vez só, no Google Cloud (com a conta Google onde os arquivos devem ficar):
+
+1. Abra https://console.cloud.google.com, crie um projeto (ex.: *Relatório de Viagem*).
+2. *APIs e serviços → Biblioteca*: ative a **Google Drive API**.
+3. *APIs e serviços → Tela de consentimento OAuth* (Google Auth Platform): tipo **Externo**, nome do app, seu e-mail. Em *Público-alvo*, clique em **Publicar app** (em produção). Com o app em "Teste" o Google corta o acesso a cada 7 dias. Como o sistema só pede a permissão `drive.file`, não precisa de verificação do Google.
+4. *Clientes → Criar cliente*: tipo **Aplicativo da Web**. Em *URIs de redirecionamento autorizados*, coloque `https://relatorio-viagem.SEU-USUARIO.workers.dev/api/admin/google/retorno` (o resumo da publicação mostra o endereço certo).
+5. Copie o *ID do cliente* e a *Chave secreta* para os segredos `VIAGEM_GOOGLE_CLIENT_ID` e `VIAGEM_GOOGLE_CLIENT_SECRET` do GitHub e rode a publicação de novo.
+6. No painel (`/admin`), cartão **Google Drive → Conectar Google Drive**, entre com a sua conta e autorize. Pronto: as próximas notas já vão para o Drive. (O Google pode mostrar "app não verificado"; é o seu próprio app: *Avançado → Acessar*.)
+
 ## Segurança e privacidade
 
 - **A planilha só sai do painel**: as rotas do Excel exigem o login do financeiro; o link do viajante recebe 401. O viajante também não vê CNPJ nem categoria.
@@ -193,4 +232,5 @@ Do WhatsApp autorizado, mande `oi`: a resposta é o menu.
 - No WhatsApp, os PDFs e os comprovantes só abrem por links assinados (HMAC com o `VIAGEM_WEBHOOK_TOKEN`), que o Green API usa para mandar o arquivo.
 - As fotos ficam no Durable Object da sua conta Cloudflare. Descartar a viagem apaga as fotos dela; as dos relatórios enviados ficam para o PDF e o painel.
 - As fotos são enviadas à API da Anthropic só para a leitura.
+- Google Drive: o acesso (refresh token) fica guardado no Durable Object, nunca no navegador; a conexão só pode ser iniciada por quem está logado no painel, e a volta do Google é conferida por uma assinatura que vale 10 minutos. *Desconectar* revoga o acesso no Google.
 - A leitura pode errar: confira cada lançamento na resposta e corrija antes de enviar (no site, direto no cartão; no WhatsApp, com `corrigir`).

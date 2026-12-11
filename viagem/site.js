@@ -16,6 +16,7 @@ import {
   preencherPelasNotas,
 } from "./relatorio.js";
 import { CATEGORIAS } from "./leitor.js";
+import { arquivarComprovante, concluirConexao, desconectar, driveConfigurado, situacaoDrive, urlConectar } from "./drive.js";
 import { linhasPlanilha, categoriaPadrao, CATEGORIAS_FIN, CENTRO_CUSTO } from "./planilha.js";
 import { agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
 import { PAGINA_VIAJANTE, PAGINA_ADMIN, JS_VIAJANTE, JS_ADMIN, CSS } from "./paginas.js";
@@ -106,21 +107,26 @@ export async function processarFila(ctx, limite = 25) {
       const pos = (v?.pendentes || []).findIndex(x => x.id === p.id);
       if (pos < 0) { if (!v || !v.comprovantes.some(c => c.id === p.id)) await apagarArquivo(store, p.id); continue; }  // descartada enquanto lia
       const pend = v.pendentes[pos];
+      let arquivar = null;
       if (falha === "erro") {
         pend.tentativas = (pend.tentativas || 0) + 1;
         if (pend.tentativas < TENTATIVAS) { pend.espera = ctx.agora() + 60e3 * pend.tentativas; tentarDepois = true; }
         else { v.pendentes.splice(pos, 1); v.falhas.push({ id: p.id, nome: p.nome, problema: "Não consegui ler esta foto agora. Toque em Tentar de novo ou lance à mão." }); }
       } else {
         v.pendentes.splice(pos, 1);
-        if (falha || !lido.lancamentos.length) v.falhas.push({ id: p.id, nome: p.nome, problema: falha || lido.problema || "Não encontrei nenhuma despesa nesta foto." });
+        if (falha || !lido.lancamentos.length) { v.falhas.push({ id: p.id, nome: p.nome, problema: falha || lido.problema || "Não encontrei nenhuma despesa nesta foto." }); if (a) arquivar = []; }
         else {
           const res = lido.lancamentos.map(l => lancar(v, l, p.id, p.obs));
-          if (res.some(x => x.item)) { v.comprovantes.push({ id: p.id, mime: a.mime }); preencherPelasNotas(v); }
+          if (res.some(x => x.item)) { v.comprovantes.push({ id: p.id, mime: a.mime }); preencherPelasNotas(v); arquivar = res.filter(x => x.item).map(x => x.item); }
           else { v.avisos.push(`A foto ${p.nome || ""} parece repetida (já está no nº ${res.map(x => x.repetido.n).join(", ")}). Não lancei de novo.`.replace(/\s+/g, " ")); await apagarArquivo(store, p.id); }
         }
       }
       v.atualizado = ctx.agora();
       await store.put(K.viagem(chave), v);
+      // cópia da foto no Google Drive do administrador (lida ou não; repetida não)
+      const vj = arquivar && viajantes(ctx.env).find(x => chaveViajante(x) === chave);
+      if (vj) await arquivarComprovante(ctx, { viajante: vj, viagem: v, arqId: p.id, mime: a.mime, itens: arquivar, original: p.nome })
+        .catch(e => console.error("drive:", e.message));
     }
     if (lidos >= limite) { tentarDepois = true; break; }
   }
@@ -318,6 +324,11 @@ async function rotaAdmin(ctx, req, resto) {
     if (req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
     return entrar(ctx, req);
   }
+  // volta da autorização do Google: vem do site do Google, sem o cookie do painel; vale o "state" assinado
+  if (m === "GET" && resto === "google/retorno") {
+    const res = await concluirConexao(ctx, new URL(req.url).origin, new URL(req.url));
+    return new Response(null, { status: 303, headers: { ...SEGURANCA, Location: "/admin?google=" + (res.ok ? "ok" : encodeURIComponent(res.erro)) } });
+  }
   if (!(await sessaoValida(ctx, req))) return erro("Entre com a senha.", 401);
   if (m !== "GET" && req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
   const { store } = ctx;
@@ -325,11 +336,16 @@ async function rotaAdmin(ctx, req, resto) {
 
   if (m === "POST" && resto === "sair") return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
 
+  if (m === "GET" && resto === "google/conectar") {
+    if (!driveConfigurado(ctx.env)) return erro("Falta configurar o Google (GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET).", 503);
+    return new Response(null, { status: 302, headers: { ...SEGURANCA, Location: await urlConectar(ctx, new URL(req.url).origin) } });
+  }
+  if (m === "POST" && resto === "google/desconectar") { await desconectar(ctx); return json({ drive: await situacaoDrive(ctx) }); }
   if (m === "GET" && resto === "relatorios") {
     const lista = ((await store.get(K.enviados)) || []).slice().reverse();
     const vjs = [];
     for (const vj of viajantes(ctx.env)) vjs.push({ nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj) });
-    return json({ relatorios: lista, viajantes: vjs, categorias: CATEGORIAS });
+    return json({ relatorios: lista, viajantes: vjs, categorias: CATEGORIAS, drive: await situacaoDrive(ctx) });
   }
   if ((r = resto.match(/^relatorio\/([a-f0-9]{16})$/))) {
     const rel = await store.get(K.relatorio(r[1]));
