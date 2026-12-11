@@ -1,0 +1,332 @@
+// Site do Relatório de Despesas de Viagem.
+//
+//   Viajante (pastor): /v/{link pessoal}. Preenche o cabeçalho, fotografa as notas (o Claude lê e lança),
+//     corrige, vê a prévia e clica em "Enviar relatório". Baixa só o PDF dos relatórios dele.
+//   Administrador: /admin, com a senha ADMIN_SENHA. Vê todos os relatórios enviados, ajusta CNPJ, categoria
+//     e centro de custo, baixa a planilha de importação do sistema financeiro (.xls) e marca como importado.
+//     Só o administrador baixa a planilha.
+//
+// atenderSite(ctx, req) → Response | null (null = rota que não é do site)
+// ctx = { env, store, ia: { ler }, agora() }   (o mesmo de relatorio.js, sem o WhatsApp)
+
+import { assinar, iguais } from "./cripto.js";
+import {
+  K, viajantes, novaViagem, lancar, corrigir, salvarArquivo, apagarArquivo, lerArquivo, novoId, base64, dadosPdf,
+  pdfDe, gerarPdf, gerarPlanilha, guardarRelatorio, registrarEnviado, nomeArquivo, UFS, ORDEM, semAcento, foraDoPeriodo, MAX_ARQUIVO, totais,
+} from "./relatorio.js";
+import { CATEGORIAS } from "./leitor.js";
+import { agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
+import { PAGINA_VIAJANTE, PAGINA_ADMIN, JS_VIAJANTE, JS_ADMIN, CSS } from "./paginas.js";
+
+const COOKIE = "painel";
+const SESSAO_MS = 12 * 3600e3;
+const MAX_TENTATIVAS = 5, JANELA_TENTATIVAS_MS = 15 * 60e3;
+
+const segredo = env => env.SITE_SEGREDO || env.WEBHOOK_TOKEN || "";
+
+// ---------- respostas ----------
+
+const SEGURANCA = {
+  "Referrer-Policy": "no-referrer",                 // o link do viajante é secreto: nunca vai em Referer
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Cache-Control": "no-store",
+};
+const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...SEGURANCA, ...extra } });
+const erro = (msg, status = 400) => json({ erro: msg }, status);
+const html = corpo => new Response(corpo, { headers: { "Content-Type": "text/html; charset=utf-8", ...SEGURANCA,
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+const estatico = (corpo, tipo) => new Response(corpo, { headers: { "Content-Type": tipo, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache" } });
+const arquivo = (bytes, tipo, nome) => new Response(bytes, { headers: { ...SEGURANCA, "Content-Type": tipo,
+  "Content-Disposition": `${tipo.startsWith("image/") ? "inline" : "attachment"}; filename="${String(nome).replace(/[^\w .()-]/g, "_")}"` } });
+
+// ---------- viajante: link pessoal ----------
+
+export const chaveViajante = vj => (vj.telefones || []).map(t => lerTelefone(t)).find(Boolean) || "id:" + String(vj.id || vj.nome);
+
+export async function linkViajante(env, vj) {
+  return (await assinar(segredo(env), `viajante:${chaveViajante(vj)}:${vj.versao_link || 1}`)).slice(0, 24);
+}
+async function viajanteDoLink(env, token) {
+  if (!/^[a-f0-9]{24}$/.test(token || "")) return null;
+  for (const vj of viajantes(env)) if (await iguais(segredo(env), await linkViajante(env, vj), token)) return vj;
+  return null;
+}
+
+// O que o navegador do viajante vê da viagem (sem o CNPJ e o que é do financeiro)
+function vistaViagem(v) {
+  if (!v) return null;
+  return {
+    destino: v.destino, estado: v.estado, motivo: v.motivo, quem: v.quem, saida: v.saida, retorno: v.retorno,
+    adiantado: v.adiantado || 0, descricao: v.descricao || "",
+    itens: [...v.itens].sort((a, b) => (a.data || "9").localeCompare(b.data || "9") || a.n - b.n).map(i => ({
+      n: i.n, data: i.data, doc: i.doc, favorecido: i.favorecido, despesa: i.despesa, valor: i.valor, obs: i.obs || "",
+      comprovante: i.comprovante || null, foraDoPeriodo: foraDoPeriodo(v, i.data),
+    })),
+    total: totais(v).subtotal,
+    falta: ORDEM.filter(c => !v[c]),
+  };
+}
+
+async function rotaViajante(ctx, req, token, resto) {
+  const vj = await viajanteDoLink(ctx.env, token);
+  if (!vj) return erro("Link inválido. Peça um novo link ao financeiro.", 404);
+  const chave = chaveViajante(vj);
+  const { store } = ctx;
+  const hoje = agoraBrasilia(ctx.agora()).data;
+  let v = await store.get(K.viagem(chave));
+  const salvar = async () => { v.atualizado = ctx.agora(); await store.put(K.viagem(chave), v); };
+  const garantir = () => { if (!v) v = novaViagem(vj, ctx.agora()); };
+  const m = req.method;
+  let r;
+
+  if (m === "GET" && resto === "estado") {
+    const hist = (await store.get(K.historico(chave))) || [];
+    return json({
+      viajante: { nome: vj.nome, quem: vj.quem || vj.nome }, viagem: vistaViagem(v), hoje,
+      enviados: hist.slice().reverse().map(h => ({ relId: h.relId, destino: h.destino, estado: h.estado, saida: h.saida, retorno: h.retorno, total: h.total, enviado: h.fechado })),
+      categorias: CATEGORIAS, ufs: UFS,
+    });
+  }
+  if (m === "GET" && (r = resto.match(/^comprovante\/([a-f0-9]{16})$/))) {
+    const dono = v?.comprovantes.some(c => c.id === r[1]);
+    if (!dono) return erro("Não encontrado.", 404);
+    const a = await lerArquivo(store, r[1]);
+    return a ? arquivo(a.bytes, a.mime, a.nome || "comprovante") : erro("Não encontrado.", 404);
+  }
+  if (m === "GET" && resto === "previa.pdf") {
+    if (!v || !v.itens.length) return erro("O relatório ainda não tem lançamentos.");
+    const p = await pdfDe(store, dadosPdf(v, vj, hoje));
+    return arquivo(p.pdf, "application/pdf", "Previa - " + p.nome);
+  }
+  if (m === "GET" && (r = resto.match(/^r\/([a-f0-9]{16})\.pdf$/))) {
+    const hist = (await store.get(K.historico(chave))) || [];
+    if (!hist.some(h => h.relId === r[1])) return erro("Não encontrado.", 404);
+    const p = await gerarPdf(store, r[1]);
+    return p ? arquivo(p.pdf, "application/pdf", p.nome) : erro("Não encontrado.", 404);
+  }
+  if (m === "GET") return erro("Não encontrado.", 404);
+
+  // alterações: exigem o cabeçalho do próprio site (um formulário de outro site não consegue mandá-lo)
+  if (req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
+
+  if (m === "PUT" && resto === "cabecalho") {
+    const c = await req.json().catch(() => null);
+    if (!c) return erro("Dados inválidos.");
+    garantir();
+    const texto = k => String(c[k] ?? "").trim().slice(0, 300);
+    if ("destino" in c) v.destino = texto("destino");
+    if ("estado" in c) { const uf = texto("estado").toUpperCase(); if (uf && !UFS.includes(uf)) return erro("Estado inválido."); v.estado = uf; }
+    if ("motivo" in c) v.motivo = texto("motivo");
+    if ("quem" in c) v.quem = texto("quem");
+    for (const k of ["saida", "retorno"]) if (k in c) {
+      const d = texto(k);
+      if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return erro("Data inválida.");
+      v[k] = d;
+    }
+    if (v.saida && v.retorno && v.retorno < v.saida) return erro("O retorno não pode ser antes da saída.");
+    if ("adiantado" in c) { const a = String(c.adiantado ?? "").trim(); v.adiantado = a === "" || a === "0" ? 0 : (lerValor(a) ?? v.adiantado); }
+    if ("descricao" in c) v.descricao = String(c.descricao ?? "").slice(0, 3000);
+    await salvar();
+    return json({ viagem: vistaViagem(v) });
+  }
+
+  if (m === "POST" && resto === "comprovante") {
+    const mime = (req.headers.get("Content-Type") || "").toLowerCase().split(";")[0];
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(mime) && mime !== "application/pdf") return erro("Mande uma foto (JPG ou PNG) ou um PDF do comprovante.");
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (!bytes.length) return erro("Arquivo vazio.");
+    if (bytes.length > MAX_ARQUIVO) return erro("Arquivo grande demais (máx. 8 MB).");
+    const url = new URL(req.url);
+    const obs = (url.searchParams.get("obs") || "").trim().slice(0, 200);
+    const nome = (url.searchParams.get("nome") || "").slice(0, 100);
+    garantir();
+    let lido;
+    try { lido = await ctx.ia.ler({ arquivo: { mime, base64: base64(bytes) }, texto: "", viagem: v, hoje }); }
+    catch (e) { console.error("leitura:", e.message); return erro("Não consegui ler o comprovante agora. Tente de novo daqui a pouco.", 502); }
+    if (!lido.lancamentos.length) return json({ lancados: [], repetidos: [], problema: lido.problema || "Não encontrei nenhuma despesa nesse comprovante.", viagem: vistaViagem(v) });
+    const id = novoId();
+    await salvarArquivo(store, id, bytes, mime, nome);
+    const res = lido.lancamentos.map(l => lancar(v, l, id, obs));
+    if (res.some(x => x.item)) v.comprovantes.push({ id, mime }); else await apagarArquivo(store, id);
+    await salvar();
+    return json({ lancados: res.filter(x => x.item).map(x => ({ n: x.item.n, avisos: x.avisos })), repetidos: res.filter(x => x.repetido).map(x => x.repetido.n), problema: "", viagem: vistaViagem(v) });
+  }
+
+  if (m === "POST" && resto === "lancar") {
+    const c = await req.json().catch(() => ({}));
+    garantir();
+    // lançamento digitado: com valor e despesa preenchidos não precisa do Claude
+    const val = lerValor(c.valor);
+    if (val && c.despesa && CATEGORIAS.includes(c.despesa)) {
+      const x = lancar(v, { data: /^\d{4}-\d{2}-\d{2}$/.test(c.data || "") ? c.data : "", doc: String(c.doc || "").slice(0, 40), cnpj: "",
+        favorecido: String(c.favorecido || "").trim().slice(0, 120), despesa: c.despesa, valor: val }, null, String(c.obs || "").slice(0, 200));
+      await salvar();
+      return json({ lancados: x.item ? [{ n: x.item.n, avisos: x.avisos }] : [], repetidos: x.repetido ? [x.repetido.n] : [], viagem: vistaViagem(v) });
+    }
+    return erro("Preencha pelo menos o valor e a despesa.");
+  }
+
+  if ((r = resto.match(/^item\/(\d+)$/))) {
+    if (!v) return erro("Não há relatório em andamento.", 404);
+    const i = v.itens.findIndex(x => x.n === Number(r[1]));
+    if (i < 0) return erro("Lançamento não encontrado.", 404);
+    if (m === "DELETE") { v.itens.splice(i, 1); await salvar(); return json({ viagem: vistaViagem(v) }); }
+    if (m === "PATCH") {
+      const c = await req.json().catch(() => ({}));
+      for (const [campo, val] of Object.entries(c)) {
+        if (!["valor", "data", "doc", "favorecido", "despesa", "obs"].includes(campo)) continue;
+        let txt = String(val ?? "").trim();
+        if (campo === "doc" || campo === "favorecido" || campo === "obs") { v.itens[i][campo] = txt.slice(0, campo === "favorecido" ? 120 : 200); continue; }
+        const e = corrigir(v.itens[i], campo, txt, v, hoje);
+        if (e) return erro(e.replace(/_/g, "").replace(/Ex(emplo)?\.?:.*$/, "").trim());
+      }
+      await salvar();
+      return json({ viagem: vistaViagem(v) });
+    }
+  }
+
+  if (m === "POST" && resto === "enviar") {
+    if (!v || !v.itens.length) return erro("O relatório ainda não tem lançamentos.");
+    const falta = ORDEM.filter(c => !v[c]);
+    if (falta.length) return erro("Preencha o cabeçalho: " + falta.map(f => ({ destino: "destino", estado: "estado", motivo: "motivo", quem: "quem", saida: "saída", retorno: "retorno" })[f]).join(", ") + ".");
+    v.dataRelatorio = hoje;
+    const rel = await guardarRelatorio(ctx, chave, v, vj, hoje, false);
+    await registrarEnviado(ctx, rel, "site");
+    await store.delete(K.viagem(chave));
+    return json({ ok: true, relId: rel.relId, nome: nomeArquivo(rel) });
+  }
+
+  if (m === "POST" && resto === "descartar") {
+    if (v) { for (const c of v.comprovantes) await apagarArquivo(store, c.id); await store.delete(K.viagem(chave)); }
+    return json({ ok: true });
+  }
+  return erro("Não encontrado.", 404);
+}
+
+// ---------- administrador ----------
+
+const lerCookie = (req, nome) => (req.headers.get("Cookie") || "").split(/;\s*/).map(c => c.split("=")).find(([k]) => k === nome)?.[1] || "";
+
+async function sessaoValida(ctx, req) {
+  const c = lerCookie(req, COOKIE);
+  const [exp, sig] = c.split(".");
+  if (!exp || !sig || Number(exp) < ctx.agora()) return false;
+  return iguais(segredo(ctx.env), sig, await assinar(segredo(ctx.env), "admin:" + exp));
+}
+
+async function entrar(ctx, req) {
+  if (!ctx.env.ADMIN_SENHA || !segredo(ctx.env)) return erro("O painel ainda não foi configurado (ADMIN_SENHA).", 503);
+  const t = (await ctx.store.get("tentativas")) || { n: 0, desde: 0 };
+  if (ctx.agora() - t.desde > JANELA_TENTATIVAS_MS) { t.n = 0; t.desde = ctx.agora(); }
+  if (t.n >= MAX_TENTATIVAS) return erro("Muitas tentativas. Espere 15 minutos.", 429);
+  const { senha } = await req.json().catch(() => ({}));
+  if (!(await iguais(segredo(ctx.env), senha, ctx.env.ADMIN_SENHA))) {
+    t.n++; await ctx.store.put("tentativas", t);
+    return erro("Senha incorreta.", 401);
+  }
+  await ctx.store.put("tentativas", { n: 0, desde: ctx.agora() });
+  const exp = ctx.agora() + SESSAO_MS;
+  const valor = `${exp}.${await assinar(segredo(ctx.env), "admin:" + exp)}`;
+  return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=${valor}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSAO_MS / 1000}` });
+}
+
+async function rotaAdmin(ctx, req, resto) {
+  const m = req.method;
+  if (m === "POST" && resto === "entrar") {
+    if (req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
+    return entrar(ctx, req);
+  }
+  if (!(await sessaoValida(ctx, req))) return erro("Entre com a senha.", 401);
+  if (m !== "GET" && req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
+  const { store } = ctx;
+  let r;
+
+  if (m === "POST" && resto === "sair") return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
+
+  if (m === "GET" && resto === "relatorios") {
+    const lista = ((await store.get(K.enviados)) || []).slice().reverse();
+    const vjs = [];
+    for (const vj of viajantes(ctx.env)) vjs.push({ nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj) });
+    return json({ relatorios: lista, viajantes: vjs, categorias: CATEGORIAS });
+  }
+  if ((r = resto.match(/^relatorio\/([a-f0-9]{16})$/))) {
+    const rel = await store.get(K.relatorio(r[1]));
+    if (!rel) return erro("Relatório não encontrado.", 404);
+    if (m === "GET") return json({ relatorio: vistaAdmin(rel) });
+    if (m === "PATCH") {
+      const c = await req.json().catch(() => ({}));
+      if ("centroCusto" in c) rel.centroCusto = String(c.centroCusto || "").trim().slice(0, 80);
+      for (const [n, mud] of Object.entries(c.itens || {})) {
+        const it = rel.itens.find(x => x.n === Number(n));
+        if (!it) continue;
+        if ("cnpj" in mud) {
+          const t = String(mud.cnpj || "").trim();
+          if (!t) it.cnpj = "";
+          else { const d = lerDocumento(t); if (!d) return erro(`CNPJ/CPF inválido no lançamento nº ${n}.`); it.cnpj = d.numero; }
+        }
+        if ("categoria" in mud) it.categoriaFin = String(mud.categoria || "").trim().slice(0, 80);
+      }
+      await store.put(K.relatorio(rel.relId), rel);
+      await atualizarIndice(store, rel.relId, { semCnpj: rel.itens.filter(i => !i.cnpj).length });
+      return json({ relatorio: vistaAdmin(rel) });
+    }
+  }
+  if (m === "POST" && (r = resto.match(/^relatorio\/([a-f0-9]{16})\/importado$/))) {
+    const { importado } = await req.json().catch(() => ({}));
+    const ok = await atualizarIndice(store, r[1], { importado: importado ? ctx.agora() : null });
+    return ok ? json({ ok: true }) : erro("Relatório não encontrado.", 404);
+  }
+  if (m === "GET" && resto === "planilha.xls") {
+    const ids = (new URL(req.url).searchParams.get("ids") || "").split(",").filter(x => /^[a-f0-9]{16}$/.test(x)).slice(0, 200);
+    const p = ids.length && await gerarPlanilha(store, ids);
+    return p ? arquivo(p.xls, "application/vnd.ms-excel", p.nome) : erro("Escolha pelo menos um relatório.", 404);
+  }
+  if (m === "GET" && (r = resto.match(/^r\/([a-f0-9]{16})\.pdf$/))) {
+    const p = await gerarPdf(store, r[1]);
+    return p ? arquivo(p.pdf, "application/pdf", p.nome) : erro("Não encontrado.", 404);
+  }
+  if (m === "GET" && (r = resto.match(/^comprovante\/([a-f0-9]{16})$/))) {
+    const a = await lerArquivo(store, r[1]);
+    return a ? arquivo(a.bytes, a.mime, a.nome || "comprovante") : erro("Não encontrado.", 404);
+  }
+  return erro("Não encontrado.", 404);
+}
+
+function vistaAdmin(rel) {
+  const fin = rel.financeiro || {};
+  return {
+    relId: rel.relId, nome: rel.assinatura?.nome, quem: rel.quem, destino: rel.destino, estado: rel.estado, motivo: rel.motivo,
+    saida: rel.saida, retorno: rel.retorno, adiantado: rel.adiantado || 0, total: totais(rel).subtotal, descricao: rel.descricao,
+    centroCusto: rel.centroCusto || "", centroCustoPadrao: fin.centro_custo || "",
+    itens: [...rel.itens].sort((a, b) => (a.data || "9").localeCompare(b.data || "9") || a.n - b.n).map(i => ({
+      n: i.n, data: i.data, doc: i.doc, cnpj: i.cnpj || "", favorecido: i.favorecido, despesa: i.despesa, valor: i.valor, obs: i.obs || "",
+      categoria: i.categoriaFin || (fin.categorias || {})[i.despesa] || i.despesa, comprovante: i.comprovante || null,
+    })),
+  };
+}
+
+async function atualizarIndice(store, relId, mud) {
+  const lista = (await store.get(K.enviados)) || [];
+  const e = lista.find(x => x.relId === relId);
+  if (!e) return false;
+  Object.assign(e, mud);
+  await store.put(K.enviados, lista);
+  return true;
+}
+
+// ---------- roteamento ----------
+
+export async function atenderSite(ctx, req) {
+  const url = new URL(req.url);
+  const p = url.pathname;
+  let r;
+  if (req.method === "GET" && p === "/estilo.css") return estatico(CSS, "text/css; charset=utf-8");
+  if (req.method === "GET" && p === "/viajante.js") return estatico(JS_VIAJANTE, "text/javascript; charset=utf-8");
+  if (req.method === "GET" && p === "/admin.js") return estatico(JS_ADMIN, "text/javascript; charset=utf-8");
+  if (req.method === "GET" && (p === "/admin" || p === "/admin/")) return html(PAGINA_ADMIN);
+  if (req.method === "GET" && /^\/v\/[a-f0-9]{24}$/.test(p)) return html(PAGINA_VIAJANTE);
+  if ((r = p.match(/^\/api\/v\/([a-f0-9]{24})\/(.+)$/))) return rotaViajante(ctx, req, r[1], r[2]);
+  if ((r = p.match(/^\/api\/admin\/(.+)$/))) return rotaAdmin(ctx, req, r[1]);
+  return null;
+}

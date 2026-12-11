@@ -1,0 +1,173 @@
+// Testes do site do relatório de viagem (viagem/site.js): link do viajante, envio e painel do administrador.
+import { atenderSite, linkViajante } from "../viagem/site.js";
+
+let failed = 0;
+const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) failed++; };
+const JPEG = Uint8Array.from(atob("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCABaADwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDq7u6+yiICGSZ5X2Kke3JO0t/EQOimovttx/0C7v8A76i/+Lovv+PvTf8Ar5P/AKKkq7QBS+23H/QLu/8AvqL/AOLo+23H/QLu/wDvqL/4urtFAFL7bcf9Au7/AO+ov/i6Pttx/wBAu7/76i/+Lq7RQBnzanJbwyTS6bdrHGpZjuiOABk/x1oVS1n/AJAt/wD9e0n/AKCau0AUr7/j703/AK+T/wCipKu1Svv+PvTf+vk/+ipKu0AFFFFABRRRQBS1n/kC3/8A17Sf+gmrtUtZ/wCQLf8A/XtJ/wCgmrtAFK+/4+9N/wCvk/8AoqSrtUr7/j703/r5P/oqSqmo3k0N3Okc0iFII2jRYwULlnHzHBwOB3HegDYorCN9ex6neROwVliJhidflb/WEEN64UZz7+lXtPuHknmhd5XCIjhpY9jZbcCMYHHy/rQBfooooApaz/yBb/8A69pP/QTV2qWs/wDIFv8A/r2k/wDQTV2gClff8fem/wDXyf8A0VJU8lrDKZS6ZMqCN+Tyozgf+PGoL7/j703/AK+T/wCipKu0AUxplqLqS4KFmdcFWYlR97JA9TuP5n1OZre2itlIiUjPUsxYn8TzU1FABRRRQBS1n/kC3/8A17Sf+gmrtUtZ/wCQLf8A/XtJ/wCgmrtAFK+/4+9N/wCvk/8AoqSrtUr7/j703/r5P/oqSrtABRRRQAUUUUAUtZ/5At//ANe0n/oJq7VLWf8AkC3/AP17Sf8AoJq7QBS1FZd9nLDA83kzFmVCoODG6/xEDqw70fbbj/oF3f8A31F/8XV2igCl9tuP+gXd/wDfUX/xdH224/6Bd3/31F/8XV2igCl9tuP+gXd/99Rf/F0fbbj/AKBd3/31F/8AF1dooAytQmurrT7m3j0y6DyxOilniwCQRz89atFFAH//2Q=="), c => c.charCodeAt(0));
+
+const ELIAS = { telefones: ["65 99999-0000"], nome: "Pr. Elias Torres Rosa", cargo: "Diretor de Missões", quem: "Pr. Elias Torres Rosa e Esposa",
+  visto_nome: "Pr. Joel Moreira dos Santos", visto_cargo: "Diretor Nacional de Missões", financeiro: { centro_custo: "Missões" } };
+const ANA = { id: "ana", nome: "Pra. Ana", telefones: [] };
+const env = { VIAJANTES: JSON.stringify([ELIAS, ANA]), WEBHOOK_TOKEN: "segredo-de-teste-123", ADMIN_SENHA: "senha-forte-do-admin" };
+
+const dados = new Map();
+let agora = Date.UTC(2026, 9, 20, 15);
+const leituras = [];
+const ctx = {
+  env,
+  store: { get: async k => structuredClone(dados.get(k)), put: async (k, v) => void dados.set(k, structuredClone(v)), delete: async k => void dados.delete(k) },
+  ia: { ler: async a => {
+    leituras.push(a);
+    return { lancamentos: [{ data: "2026-10-16", doc: "92487", cnpj: "93209765054047", favorecido: "WMS Supermercados do Brasil Ltda", despesa: "Alimentação", valor: 25.98 }], problema: "" };
+  } },
+  agora: () => agora,
+};
+const B = "https://relatorio.exemplo";
+async function req(caminho, { method = "GET", json, body, headers = {}, cookie } = {}) {
+  const h = { ...headers };
+  if (method !== "GET" && !("X-Relatorio" in h)) h["X-Relatorio"] = "1";
+  if (json) h["Content-Type"] = "application/json";
+  if (cookie) h.Cookie = cookie;
+  const r = await atenderSite(ctx, new Request(B + caminho, { method, headers: h, body: json ? JSON.stringify(json) : body }));
+  return r;
+}
+const corpo = async r => r.headers.get("Content-Type")?.includes("json") ? r.json() : new Uint8Array(await r.arrayBuffer());
+
+const tElias = await linkViajante(env, ELIAS), tAna = await linkViajante(env, ANA);
+assert(/^[a-f0-9]{24}$/.test(tElias) && tElias !== tAna && tElias === await linkViajante(env, ELIAS), "stable personal links per traveler");
+assert(tElias !== await linkViajante(env, { ...ELIAS, versao_link: 2 }), "versao_link rotates the link");
+
+// ---- páginas ----
+let r = await req("/v/" + tElias);
+assert(r.status === 200 && r.headers.get("Referrer-Policy") === "no-referrer" && /script-src 'self'/.test(r.headers.get("Content-Security-Policy")) && (await r.text()).includes("Enviar relatório"), "traveler page with security headers");
+r = await req("/admin");
+assert(r.status === 200 && (await r.text()).includes("Painel do financeiro"), "admin page");
+assert((await req("/viajante.js")).headers.get("Content-Type").startsWith("text/javascript") && (await req("/estilo.css")).status === 200, "static assets");
+assert(await atenderSite(ctx, new Request(B + "/outra")) === null, "other paths are not the site");
+
+// ---- viajante ----
+const V = "/api/v/" + tElias + "/";
+r = await req("/api/v/" + "0".repeat(24) + "/estado");
+assert(r.status === 404, "unknown link refused");
+let j = await corpo(await req(V + "estado"));
+assert(j.viajante.nome === "Pr. Elias Torres Rosa" && j.viagem === null && j.categorias.includes("Pedágio") && j.ufs.includes("MT"), "initial state");
+
+r = await req(V + "cabecalho", { method: "PUT", json: { destino: "Cuiabá" }, headers: { "X-Relatorio": "" } });
+assert(r.status === 403, "changes without the site header are refused (CSRF)");
+r = await req(V + "cabecalho", { method: "PUT", json: { estado: "XX" } });
+assert(r.status === 400, "invalid state refused");
+r = await req(V + "cabecalho", { method: "PUT", json: { saida: "2026-10-19", retorno: "2026-10-15" } });
+assert(r.status === 400, "return before departure refused");
+j = await corpo(await req(V + "cabecalho", { method: "PUT", json: { destino: "Cuiabá", estado: "MT", motivo: "Ministrar no COMAE", saida: "2026-10-15", retorno: "", adiantado: "500" } }));
+assert(j.viagem.destino === "Cuiabá" && j.viagem.adiantado === 500 && j.viagem.falta.join() === "quem,retorno", "header saved, missing fields listed: " + j.viagem.falta);
+
+r = await req(V + "comprovante?obs=" + encodeURIComponent("Para dinâmica") + "&nome=nota.jpg", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } });
+j = await corpo(r);
+assert(r.status === 200 && j.lancados.length === 1 && j.lancados[0].n === 1 && j.viagem.itens[0].obs === "Para dinâmica" && j.viagem.total === 25.98, "photo upload is read and entered");
+assert(!("cnpj" in j.viagem.itens[0]), "traveler view does not carry the CNPJ");
+assert(leituras[0].arquivo.mime === "image/jpeg" && leituras[0].viagem.destino === "Cuiabá", "reader gets the photo and trip");
+j = await corpo(await req(V + "comprovante", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } }));
+assert(j.lancados.length === 0 && j.repetidos[0] === 1 && j.viagem.itens.length === 1, "same receipt twice is flagged as repeated");
+r = await req(V + "comprovante", { method: "POST", body: new Uint8Array([1, 2]), headers: { "Content-Type": "text/html" } });
+assert(r.status === 400, "other file types refused");
+const foto = j.viagem.itens[0].comprovante;
+r = await req(V + "comprovante/" + foto);
+assert(r.status === 200 && r.headers.get("Content-Type") === "image/jpeg", "traveler sees own receipt photo");
+assert((await req("/api/v/" + tAna + "/comprovante/" + foto)).status === 404, "another traveler cannot see it");
+
+j = await corpo(await req(V + "lancar", { method: "POST", json: { data: "2026-10-19", valor: "56,08", despesa: "Pedágio", doc: "QOX2H61", favorecido: "ConectCar - Tag de Pedágio" } }));
+assert(j.lancados[0].n === 2 && j.viagem.total === 82.06, "manual entry");
+r = await req(V + "lancar", { method: "POST", json: { valor: "abc", despesa: "Pedágio" } });
+assert(r.status === 400, "manual entry needs value and category");
+
+j = await corpo(await req(V + "item/2", { method: "PATCH", json: { valor: "56,10", data: "2026-10-18", favorecido: "ConectCar" } }));
+const i2 = j.viagem.itens.find(i => i.n === 2);
+assert(i2.valor === 56.1 && i2.data === "2026-10-18" && i2.favorecido === "ConectCar", "edit entry");
+r = await req(V + "item/2", { method: "PATCH", json: { despesa: "Foguete" } });
+assert(r.status === 400, "invalid category refused");
+j = await corpo(await req(V + "item/2", { method: "PATCH", json: { data: "2026-12-25" } }));
+assert(j.viagem.itens.find(i => i.n === 2).foraDoPeriodo === false, "no period check until return date is set");
+
+r = await req(V + "previa.pdf");
+const pdf = new TextDecoder("latin1").decode(await corpo(r));
+assert(r.status === 200 && r.headers.get("Content-Type") === "application/pdf" && pdf.startsWith("%PDF") && /\/Count 2\b/.test(pdf), "preview PDF with the photo page");
+
+r = await req(V + "enviar", { method: "POST" });
+assert(r.status === 400 && /quem, retorno/.test((await corpo(r)).erro), "cannot send with incomplete header");
+j = await corpo(await req(V + "cabecalho", { method: "PUT", json: { quem: "Pr. Elias Torres Rosa e Esposa", retorno: "2026-10-19", descricao: "Viagem para Cuiabá." } }));
+assert(j.viagem.itens.find(i => i.n === 2).foraDoPeriodo === true, "date far outside the trip is flagged");
+await req(V + "item/2", { method: "PATCH", json: { data: "2026-10-19" } });
+j = await corpo(await req(V + "enviar", { method: "POST" }));
+const relId = j.relId;
+assert(j.ok && /^[a-f0-9]{16}$/.test(relId) && !dados.has("viagem:5565999990000"), "report sent and trip cleared");
+j = await corpo(await req(V + "estado"));
+assert(j.viagem === null && j.enviados.length === 1 && j.enviados[0].total === 82.08, "traveler sees the sent report");
+r = await req(V + "r/" + relId + ".pdf");
+assert(r.status === 200 && r.headers.get("Content-Type") === "application/pdf", "traveler downloads own PDF");
+assert((await req("/api/v/" + tAna + "/r/" + relId + ".pdf")).status === 404, "another traveler cannot download it");
+assert((await req("/api/admin/planilha.xls?ids=" + relId)).status === 401, "traveler (no admin session) cannot download the spreadsheet");
+assert((await req(V + "planilha.xls")).status === 404, "there is no spreadsheet route for travelers");
+
+// ---- administrador ----
+r = await req("/api/admin/relatorios");
+assert(r.status === 401, "admin API needs login");
+r = await req("/api/admin/entrar", { method: "POST", json: { senha: "errada" } });
+assert(r.status === 401 && !r.headers.get("Set-Cookie"), "wrong password");
+r = await req("/api/admin/entrar", { method: "POST", json: { senha: "senha-forte-do-admin" }, headers: { "X-Relatorio": "" } });
+assert(r.status === 403, "login needs the site header");
+r = await req("/api/admin/entrar", { method: "POST", json: { senha: "senha-forte-do-admin" } });
+const sc = r.headers.get("Set-Cookie");
+assert(r.status === 200 && /HttpOnly/.test(sc) && /Secure/.test(sc) && /SameSite=Strict/.test(sc), "login sets a secure cookie: " + sc);
+const ck = sc.split(";")[0];
+
+j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
+assert(j.relatorios.length === 1 && j.relatorios[0].relId === relId && j.relatorios[0].origem === "site" && j.relatorios[0].semCnpj === 1 && j.relatorios[0].nome === "Pr. Elias Torres Rosa", "admin lists the report");
+assert(j.viajantes.length === 2 && j.viajantes[0].link === "/v/" + tElias, "admin sees traveler links");
+j = await corpo(await req("/api/admin/relatorio/" + relId, { cookie: ck }));
+assert(j.relatorio.itens.length === 2 && j.relatorio.itens[0].cnpj === "93209765054047" && j.relatorio.centroCustoPadrao === "Missões", "admin report detail has CNPJ");
+
+r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { 2: { cnpj: "16.577.631/0002-98" } } } });
+assert(r.status === 400, "invalid CNPJ refused in admin");
+r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { 2: { cnpj: "16.577.631/0002-99" } } }, headers: { "X-Relatorio": "" } });
+assert(r.status === 403, "admin changes need the site header (CSRF)");
+j = await corpo(await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { centroCusto: "Missões Centro Oeste", itens: { 2: { cnpj: "16.577.631/0002-99", categoria: "Pedágios" } } } }));
+assert(j.relatorio.itens.find(i => i.n === 2).cnpj === "16577631000299" && j.relatorio.itens.find(i => i.n === 2).categoria === "Pedágios" && j.relatorio.centroCusto === "Missões Centro Oeste", "admin fixes CNPJ, category and cost center");
+j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
+assert(j.relatorios[0].semCnpj === 0, "index updated after fix");
+
+r = await req("/api/admin/planilha.xls?ids=" + relId, { cookie: ck });
+const xls = await corpo(r);
+const u16 = new TextDecoder("utf-16le").decode(xls) + new TextDecoder("utf-16le").decode(xls.slice(1));
+assert(r.status === 200 && r.headers.get("Content-Type") === "application/vnd.ms-excel" && /attachment; filename="Importacao financeiro - Cuiaba - 15-10-2026.xls"/.test(r.headers.get("Content-Disposition"))
+  && xls[0] === 0xd0 && u16.includes("Pedágios") && u16.includes("Missões Centro Oeste") && u16.includes("16577631000299"), "admin downloads the spreadsheet with the fixes");
+r = await req("/api/admin/planilha.xls?ids=", { cookie: ck });
+assert(r.status === 404, "spreadsheet needs a report");
+assert((await req("/api/admin/r/" + relId + ".pdf", { cookie: ck })).status === 200 && (await req("/api/admin/comprovante/" + foto, { cookie: ck })).status === 200, "admin downloads PDF and receipt");
+
+j = await corpo(await req("/api/admin/relatorio/" + relId + "/importado", { method: "POST", cookie: ck, json: { importado: true } }));
+j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
+assert(j.relatorios[0].importado === agora, "mark as imported");
+
+// sessões: cookie adulterado, expirado e sair
+const [exp, sig] = ck.split("=")[1].split(".");
+assert((await req("/api/admin/relatorios", { cookie: "painel=" + (Number(exp) + 9e9) + "." + sig })).status === 401, "tampered cookie refused");
+agora += 13 * 3600e3;
+assert((await req("/api/admin/relatorios", { cookie: ck })).status === 401, "session expires after 12 h");
+r = await req("/api/admin/sair", { method: "POST", cookie: ck });
+assert(r.status === 401, "expired session cannot do anything");
+
+// limite de tentativas de senha
+for (let i = 0; i < 5; i++) await req("/api/admin/entrar", { method: "POST", json: { senha: "x" + i } });
+r = await req("/api/admin/entrar", { method: "POST", json: { senha: "senha-forte-do-admin" } });
+assert(r.status === 429, "blocked after 5 wrong passwords");
+agora += 16 * 60e3;
+r = await req("/api/admin/entrar", { method: "POST", json: { senha: "senha-forte-do-admin" } });
+assert(r.status === 200, "unblocked after 15 minutes");
+
+// sem ADMIN_SENHA o painel não abre
+const semSenha = { ...ctx, env: { ...env, ADMIN_SENHA: "" } };
+r = await atenderSite(semSenha, new Request(B + "/api/admin/entrar", { method: "POST", headers: { "X-Relatorio": "1", "Content-Type": "application/json" }, body: JSON.stringify({ senha: "" }) }));
+assert(r.status === 503, "admin disabled without ADMIN_SENHA");
+
+if (failed) { console.log(`\n${failed} teste(s) falharam`); process.exit(1); }
+console.log("\nTodos os testes do site passaram.");

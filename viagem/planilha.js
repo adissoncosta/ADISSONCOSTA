@@ -38,7 +38,7 @@ export function linhasPlanilha(rel, viajante = {}) {
       vencimento: it.data,
       pagamento: pag,
       valor: -Math.abs(Number(it.valor)),
-      categoria: limpar(categorias[it.despesa] || it.despesa),
+      categoria: limpar(it.categoriaFin || categorias[it.despesa] || it.despesa),
       descricao: limpar(`${it.despesa} viagem ${rel.destino || ""} ${rel.estado || ""}${it.doc ? ", Ref " + ROTULO_DOC(it.doc) : ""}`),
       fornecedor: limpar(it.favorecido),
       documento: doc ? doc.numero : "",

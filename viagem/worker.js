@@ -1,22 +1,21 @@
-// Cloudflare Worker do Relatório de Despesas de Viagem pelo WhatsApp.
+// Cloudflare Worker do Relatório de Despesas de Viagem (site + WhatsApp).
+//   GET  /v/{link}        → site do viajante (link pessoal; envia o relatório)
+//   GET  /admin           → painel do financeiro (senha ADMIN_SENHA; único que baixa a planilha .xls)
+//   /api/v/…, /api/admin/… → APIs do site (veja site.js)
 //   POST /whatsapp        → webhook da Green API (mensagens, fotos e PDFs recebidos)
 //   GET  /r/{id}.pdf?t=…  → PDF do relatório (link assinado que o Green API baixa para mandar no WhatsApp)
-//   GET  /p/{id}.xls?t=…  → planilha de importação do sistema financeiro (.xls)
 //   GET  /a/{id}?t=…      → comprovante original (PDF) que vai junto com o relatório
 //   GET  /                → situação do serviço
 // O webhook exige o segredo WEBHOOK_TOKEN no cabeçalho Authorization (Bearer) ou em ?token=.
 import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
-import { receberMensagem, gerarPdf, gerarPlanilha, lerArquivo, viajantes } from "./relatorio.js";
+import { receberMensagem, gerarPdf, lerArquivo, viajantes } from "./relatorio.js";
+import { atenderSite } from "./site.js";
+import { assinar } from "./cripto.js";
 import { lerComprovante } from "./leitor.js";
 import * as wa from "./whatsapp.js";
 
-// Assinatura HMAC dos links de download (o PDF tem dados pessoais: sem a assinatura, não abre)
-export async function assinar(segredo, texto) {
-  const chave = await crypto.subtle.importKey("raw", new TextEncoder().encode(segredo), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", chave, new TextEncoder().encode(texto)));
-  return [...sig.slice(0, 16)].map(b => b.toString(16).padStart(2, "0")).join("");
-}
+export { assinar };
 
 async function baixar(url) {
   const r = await fetch(url);
@@ -41,18 +40,19 @@ export class Relatorios extends DurableObject {
       },
       ia: { ler: args => lerComprovante(client, args) },
       baixar,
-      link: async (tipo, id) => `${base}/${tipo}/${id}${tipo === "r" ? ".pdf" : tipo === "p" ? ".xls" : ""}?t=${await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)}`,
+      link: async (tipo, id) => `${base}/${tipo}/${id}${tipo === "r" ? ".pdf" : ""}?t=${await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)}`,
       agora: () => Date.now(),
     };
   }
   mensagem(msg, base) { return receberMensagem(this.ctxRelatorio(base), msg); }
+  // site do viajante e painel do financeiro
+  async fetch(req) {
+    const r = await atenderSite(this.ctxRelatorio(new URL(req.url).origin), req);
+    return r || new Response("Não encontrado", { status: 404 });
+  }
   async pdf(id) {
     const r = await gerarPdf(this.ctx.storage, id);
     return r && { bytes: r.pdf, nome: r.nome };
-  }
-  async planilha(id) {
-    const r = await gerarPlanilha(this.ctx.storage, id);
-    return r && { bytes: r.xls, nome: r.nome, mime: "application/vnd.ms-excel" };
   }
   async comprovante(id) {
     const a = await lerArquivo(this.ctx.storage, id);
@@ -74,16 +74,17 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname === "/") {
-      const faltam = ["ANTHROPIC_API_KEY", "GREENAPI_INSTANCE", "GREENAPI_TOKEN", "WEBHOOK_TOKEN", "VIAJANTES"].filter(k => !env[k]);
+      const faltam = ["ANTHROPIC_API_KEY", "WEBHOOK_TOKEN", "ADMIN_SENHA", "VIAJANTES"].filter(k => !env[k]);
       let qtd = 0;
       try { qtd = viajantes(env).length; } catch { faltam.push("VIAJANTES válido"); }
-      return json({ servico: "Relatório de Despesas de Viagem pelo WhatsApp", viajantes: qtd, faltam });
+      return json({ servico: "Relatório de Despesas de Viagem", viajantes: qtd, whatsapp: !!(env.GREENAPI_INSTANCE && env.GREENAPI_TOKEN), faltam });
     }
-    const arq = url.pathname.match(/^\/(r|a|p)\/([a-f0-9]{16})(?:\.pdf|\.xls)?$/);
+    if (/^\/(v\/|admin\/?$|api\/(v|admin)\/|estilo\.css$|viajante\.js$|admin\.js$)/.test(url.pathname)) return relatorios(env).fetch(req);
+    const arq = url.pathname.match(/^\/(r|a)\/([a-f0-9]{16})(?:\.pdf)?$/);
     if (req.method === "GET" && arq) {
       const [, tipo, id] = arq;
       if (!env.WEBHOOK_TOKEN || url.searchParams.get("t") !== await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)) return json({ erro: "não autorizado" }, 401);
-      const r = tipo === "r" ? await relatorios(env).pdf(id) : tipo === "p" ? await relatorios(env).planilha(id) : await relatorios(env).comprovante(id);
+      const r = tipo === "r" ? await relatorios(env).pdf(id) : await relatorios(env).comprovante(id);
       if (!r) return json({ erro: "não encontrado" }, 404);
       return new Response(r.bytes, { headers: {
         "Content-Type": r.mime || "application/pdf",

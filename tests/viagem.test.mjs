@@ -165,22 +165,16 @@ function cenario() {
 
   await s.manda(txt("prévia"));
   const prev = s.enviados.filter(e => e.url);
-  assert(prev.length === 3 && prev[0].url.startsWith("https://w/r/") && /Prévia/.test(prev[0].msg) && prev[1].url.startsWith("https://w/a/")
-    && prev[2].url.startsWith("https://w/p/") && prev[2].nome.endsWith(".xls"), "preview: PDF + original PDF voucher + spreadsheet");
-  assert(/Sem CNPJ: nº 5/.test(prev[2].msg) && /centro de custo/i.test(prev[2].msg), "spreadsheet caption points out missing CNPJ and cost center: " + prev[2].msg);
-  await s.manda(txt("corrigir 5 cnpj 11.222.333/0001-99"));
-  assert(/não é válido/.test(s.ultima()), "invalid CNPJ refused");
-  await s.manda(txt("corrigir 5 cnpj 11.222.333/0001-81"));
-  await s.manda(txt("centro de custo Missões"));
+  assert(prev.length === 2 && prev[0].url.startsWith("https://w/r/") && /Prévia/.test(prev[0].msg) && prev[1].url.startsWith("https://w/a/"), "preview: PDF + original PDF voucher, no spreadsheet");
   await s.manda(txt("planilha"));
-  assert(s.enviados.at(-1).url.startsWith("https://w/p/") && !/Sem CNPJ|Sem centro/.test(s.enviados.at(-1).msg), "spreadsheet command: " + s.enviados.at(-1).msg);
+  assert(/fica com o financeiro/.test(s.ultima()) && !s.enviados.some(e => e.nome?.endsWith(".xls")), "traveler never gets the spreadsheet over WhatsApp");
 
   await s.manda(txt("fechar"));
   assert(/resultados da viagem/i.test(s.ultima()), "closing asks for the trip results text");
   await s.manda(txt("Viagem para Cuiabá IDPB Fogo e Glória.\nNa segunda retornamos para casa."));
   const rel = s.enviados.filter(e => e.url && e.url.includes("/r/")).at(-1);
   assert(rel && /Relatório de Despesas/.test(rel.msg) && rel.msg.includes("636,87") && rel.nome === "Relatorio de Despesas de Viagem - Cuiaba - 15-10-2026.pdf", "final report sent: " + JSON.stringify(rel));
-  assert(/Relatório fechado/.test(s.ultima()) && !s.dados.has("viagem:5565999990000"), "trip closed");
+  assert(/Relatório enviado ao financeiro/.test(s.ultima()) && !s.dados.has("viagem:5565999990000"), "trip closed");
 
   const relId = rel.url.match(/\/r\/([a-f0-9]+)/)[1];
   const g = await gerarPdf(s.ctx.store, relId);
@@ -193,9 +187,11 @@ function cenario() {
   assert(s.ultima().includes("Cuiabá – MT") && s.ultima().includes("636,87"), "history lists closed report");
   const xls = await gerarPlanilha(s.ctx.store, relId);
   assert(xls.nome === "Importacao financeiro - Cuiaba - 15-10-2026.xls" && xls.xls[0] === 0xd0 && xls.xls[1] === 0xcf, "closed report has an .xls (OLE2) spreadsheet");
-  assert(s.enviados.some(e => e.url?.startsWith("https://w/p/") && e.nome === xls.nome), "spreadsheet sent on close");
+  assert(!s.enviados.some(e => e.nome?.endsWith(".xls")), "spreadsheet is not sent to the traveler on close");
+  const idx = s.dados.get("enviados");
+  assert(idx.length === 1 && idx[0].relId === relId && idx[0].origem === "whatsapp" && idx[0].total === 636.87 && idx[0].semCnpj === 1 && idx[0].importado === null, "closed report goes to the admin index: " + JSON.stringify(idx));
   await s.manda(txt("reenviar 1"));
-  assert(s.enviados.at(-2).url === rel.url.replace(/\?t=.*/, "?t=x") && s.enviados.at(-1).url.startsWith("https://w/p/"), "resend closed report and spreadsheet");
+  assert(s.enviados.at(-1).url === rel.url.replace(/\?t=.*/, "?t=x"), "resend closed report (PDF only)");
 }
 
 {

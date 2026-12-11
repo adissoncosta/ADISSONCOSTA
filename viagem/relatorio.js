@@ -1,6 +1,7 @@
-// Relatório de Despesas de Viagem pelo WhatsApp: o viajante manda a foto da nota, o Claude lê e
-// o lançamento entra no relatório. No fim, "fechar" devolve o PDF no layout do modelo, com os
-// comprovantes anexados.
+// Relatório de Despesas de Viagem: o viajante manda a foto da nota (pelo site ou pelo WhatsApp), o Claude
+// lê e o lançamento entra no relatório. No fim, o relatório é enviado: o viajante recebe o PDF no layout
+// do modelo, com os comprovantes anexados, e ele aparece no painel do administrador, o único que baixa
+// a planilha de importação do sistema financeiro.
 //
 // ctx = {
 //   env,                                   VIAJANTES (JSON) e segredos
@@ -15,19 +16,21 @@ import { valor as lerValor, telefone as lerTelefone, agoraBrasilia } from "../nf
 import { CATEGORIAS } from "./leitor.js";
 import { montarPdf, diaMes, dataBr, reais, ordenarItens, totais } from "./pdf.js";
 import { linhasPlanilha, montarXls } from "./planilha.js";
+export { reais, dataBr, diaMes, totais, ordenarItens };
 import { documento as lerDocumento } from "../nfse/documentos.js";
 
-const MAX_ARQUIVO = 8 * 1024 * 1024;
+export const MAX_ARQUIVO = 8 * 1024 * 1024;
 const PEDACO = 1_000_000;                  // o Durable Object guarda até 2 MB por valor
 const SIM = /^\s*(sim|s|ok|confirmo|pode|isso|👍)\s*[.!]*\s*$/i;
 const NAO = /^\s*(n[aã]o|n)\s*[.!]*\s*$/i;
 
-const K = {
+export const K = {
   viagem: tel => `viagem:${tel}`,
   arq: id => `arq:${id}`,
   arqParte: (id, i) => `arq:${id}:${i}`,
   historico: tel => `historico:${tel}`,
   relatorio: id => `relatorio:${id}`,
+  enviados: "enviados",                    // índice de todos os relatórios enviados (painel do administrador)
   vistos: "vistos",
 };
 
@@ -66,7 +69,7 @@ export function lerData(texto, anoPadrao, hojeIso) {
   return null;
 }
 
-const semAcento = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+export const semAcento = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 export function categoria(texto) {
   const t = semAcento(texto);
   if (!t) return null;
@@ -87,14 +90,12 @@ export const AJUDA = nome => [
   "*nova viagem* – começa um relatório (pergunto destino, motivo, datas)",
   "*lançar 56,08 pedágio ConectCar 19/10* – lançamento sem foto",
   "*lista* – lançamentos e total",
-  "*corrigir 3 valor 25,90* – também _data_, _doc_, _cnpj_, _favorecido_, _despesa_, _obs_",
+  "*corrigir 3 valor 25,90* – também _data_, _doc_, _favorecido_, _despesa_, _obs_",
   "*apagar 3* – tira o lançamento nº 3",
   "*destino Cuiabá MT*, *motivo …*, *quem …*, *saída 15/10*, *retorno 19/10*, *adiantado 500*",
   "*resultados …* – o texto de \"Descrever os resultados da viagem\"",
-  "*centro de custo Missões* – centro de custo da planilha do financeiro",
-  "*prévia* – manda o PDF e a planilha como estão agora",
-  "*planilha* – só a planilha de importação do financeiro (.xls)",
-  "*fechar* – finaliza e manda o relatório em PDF e a planilha",
+  "*prévia* – manda o PDF como está agora",
+  "*fechar* – envia o relatório ao financeiro e manda o PDF para você",
   "*relatórios* – relatórios já fechados (_reenviar 2_ manda de novo)",
   "*cancelar viagem* – descarta o relatório em andamento",
 ].join("\n");
@@ -107,7 +108,7 @@ const PERGUNTAS = {
   saida: "Data de *saída*? Ex.: _15/10_",
   retorno: "Data de *retorno*? Ex.: _19/10_",
 };
-const ORDEM = ["destino", "estado", "motivo", "quem", "saida", "retorno"];
+export const ORDEM = ["destino", "estado", "motivo", "quem", "saida", "retorno"];
 
 function linhaItem(i) {
   return `*${i.n}.* ${diaMes(i.data) || "sem data"} · ${i.despesa} · R$ ${reais(i.valor)}\n    ${i.favorecido || "?"}${i.obs ? " - " + i.obs : ""}${i.doc ? " · doc " + i.doc : ""}`;
@@ -125,7 +126,7 @@ function listar(v) {
 
 // ---------- armazenamento ----------
 
-async function salvarArquivo(store, id, bytes, mime, nome) {
+export async function salvarArquivo(store, id, bytes, mime, nome) {
   const partes = Math.ceil(bytes.length / PEDACO) || 1;
   for (let i = 0; i < partes; i++) await store.put(K.arqParte(id, i), bytes.slice(i * PEDACO, (i + 1) * PEDACO));
   await store.put(K.arq(id), { partes, mime, nome, tamanho: bytes.length });
@@ -141,21 +142,21 @@ export async function lerArquivo(store, id) {
   }
   return { ...meta, bytes: out };
 }
-async function apagarArquivo(store, id) {
+export async function apagarArquivo(store, id) {
   const meta = await store.get(K.arq(id));
   if (!meta) return;
   for (let i = 0; i < meta.partes; i++) await store.delete(K.arqParte(id, i));
   await store.delete(K.arq(id));
 }
 
-const novoId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-const base64 = bytes => {
+export const novoId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+export const base64 = bytes => {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
 
-function novaViagem(viajante, agora) {
+export function novaViagem(viajante, agora) {
   return { id: novoId(), destino: "", estado: "", motivo: "", quem: "", saida: "", retorno: "", adiantado: 0, descricao: "",
     itens: [], proximo: 1, comprovantes: [], etapa: null, criado: agora, atualizado: agora };
 }
@@ -264,15 +265,8 @@ export async function receberMensagem(ctx, msg) {
     if (v.etapa) await responder(pergunta(v, viajante));
     return;
   }
-  if ((m = texto.match(/^centro\s+de\s+custos?\s*:?\s+(.+)$/i))) {
-    v.centroCusto = m[1].trim(); await salvar();
-    return responder(`Centro de custo da planilha: ${v.centroCusto}.`);
-  }
-  if (/^(planilha|xls|excel|planilha do financeiro)$/i.test(texto)) {
-    if (!v.itens.length) return responder("O relatório ainda não tem lançamentos. Mande a foto de uma nota ou recibo.");
-    const rel = await guardarRelatorio(ctx, tel, v, viajante, hoje, true);
-    return enviarPlanilha(ctx, tel, rel);
-  }
+  if (/^(planilha|xls|excel|planilha do financeiro)$/i.test(texto))
+    return responder("A planilha de importação fica com o financeiro: ela é gerada quando você envia o relatório com *fechar*.");
   const cab = editarCabecalho(v, texto, hoje, viajante);
   if (cab) {
     if (cab.erro) return responder(cab.erro);
@@ -309,7 +303,7 @@ function pergunta(v, viajante) {
   return typeof p === "function" ? p(viajante.quem || viajante.nome) : p;
 }
 
-function responderEtapa(v, campo, texto, hoje, viajante) {
+export function responderEtapa(v, campo, texto, hoje, viajante) {
   const ano = Number((v.saida || hoje).slice(0, 4));
   switch (campo) {
     case "destino": {
@@ -336,7 +330,7 @@ function responderEtapa(v, campo, texto, hoje, viajante) {
   return null;
 }
 
-const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
+export const UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 
 // "destino Cuiabá MT", "motivo …", "saída 15/10", "adiantado 500", "resultados …" → { ok } | { erro } | null
 function editarCabecalho(v, texto, hoje, viajante) {
@@ -356,7 +350,7 @@ function editarCabecalho(v, texto, hoje, viajante) {
   return { ok: rot[campo] };
 }
 
-function corrigir(it, campo, val, v, hoje) {
+export function corrigir(it, campo, val, v, hoje) {
   const c = semAcento(campo);
   if (!val && c !== "obs") return "Diga o novo valor. Exemplo: _corrigir 3 valor 25,90_";
   if (c === "valor") { const n = lerValor(val); if (!n) return "Não entendi o valor. Exemplo: _corrigir 3 valor 25,90_"; it.valor = n; return null; }
@@ -371,19 +365,29 @@ function corrigir(it, campo, val, v, hoje) {
   if (/^(favorecido|nome|empresa|fornecedor|loja)$/.test(c)) { it.favorecido = val; return null; }
   if (/^(despesa|categoria|tipo)$/.test(c)) { const k = categoria(val); if (!k) return `Use uma destas: ${CATEGORIAS.join(", ")}.`; it.despesa = k; return null; }
   if (/^(obs|observacao)$/.test(c)) { it.obs = val; return null; }
-  return "O que corrigir? Use _valor_, _data_, _doc_, _cnpj_, _favorecido_, _despesa_ ou _obs_. Ex.: _corrigir 3 valor 25,90_";
+  return "O que corrigir? Use _valor_, _data_, _doc_, _favorecido_, _despesa_ ou _obs_. Ex.: _corrigir 3 valor 25,90_";
 }
 
-// Acrescenta um lançamento lido; devolve o texto de confirmação
-function adicionar(v, l, comprovanteId, obs) {
+// Acrescenta um lançamento lido → { item, repetido, avisos: ["sem_data" | "fora_periodo"] }
+export function lancar(v, l, comprovanteId, obs) {
   const rep = v.itens.find(x => Math.abs(x.valor - l.valor) < 0.005 && ((l.doc && x.doc === l.doc) || (l.data && x.data === l.data && semAcento(x.favorecido) === semAcento(l.favorecido))));
-  if (rep) return `⚠️ Parece repetido: já está lançado como nº ${rep.n} (${rep.favorecido}, R$ ${reais(rep.valor)}). Não lancei de novo. Se for outra despesa, mande _lançar ${reais(l.valor)} ${l.despesa.toLowerCase()} ${l.favorecido}_.`;
+  if (rep) return { repetido: rep, lido: l, avisos: [] };
   const it = { n: v.proximo++, data: l.data || "", doc: l.doc || "", cnpj: l.cnpj || "", favorecido: l.favorecido || "", despesa: l.despesa || "Outros", valor: l.valor, obs: obs || "", comprovante: comprovanteId };
   v.itens.push(it);
   const avisos = [];
-  if (!it.data) avisos.push(`⚠️ Não achei a data. Mande _corrigir ${it.n} data 15/10_.`);
-  else if (v.saida && v.retorno && (it.data < somaDias(v.saida, -2) || it.data > somaDias(v.retorno, 2)))
-    avisos.push(`⚠️ A data ${dataBr(it.data)} está fora do período da viagem. Se estiver errada: _corrigir ${it.n} data 16/10_.`);
+  if (!it.data) avisos.push("sem_data");
+  else if (foraDoPeriodo(v, it.data)) avisos.push("fora_periodo");
+  return { item: it, avisos };
+}
+export const foraDoPeriodo = (v, data) => !!(data && v.saida && v.retorno && (data < somaDias(v.saida, -2) || data > somaDias(v.retorno, 2)));
+
+// Texto do WhatsApp para um lançamento
+function adicionar(v, l, comprovanteId, obs) {
+  const r = lancar(v, l, comprovanteId, obs);
+  if (r.repetido) { const rep = r.repetido; return `⚠️ Parece repetido: já está lançado como nº ${rep.n} (${rep.favorecido}, R$ ${reais(rep.valor)}). Não lancei de novo. Se for outra despesa, mande _lançar ${reais(l.valor)} ${l.despesa.toLowerCase()} ${l.favorecido}_.`; }
+  const it = r.item;
+  const avisos = r.avisos.map(a => a === "sem_data" ? `⚠️ Não achei a data. Mande _corrigir ${it.n} data 15/10_.`
+    : `⚠️ A data ${dataBr(it.data)} está fora do período da viagem. Se estiver errada: _corrigir ${it.n} data 16/10_.`);
   return `✅ *Lançado nº ${it.n}*\n${diaMes(it.data) || "sem data"} · ${it.doc ? "Doc " + it.doc : "sem nº de documento"}\n${it.favorecido}${it.obs ? " - " + it.obs : ""}\n${it.despesa} · *R$ ${reais(it.valor)}*` + (avisos.length ? "\n" + avisos.join("\n") : "");
 }
 const somaDias = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
@@ -422,7 +426,7 @@ async function receberComprovante(ctx, v, msg, viajante, hoje) {
 
 // ---------- PDF ----------
 
-function dadosPdf(v, viajante, hoje) {
+export function dadosPdf(v, viajante, hoje) {
   return { ...v, quem: v.quem || viajante.quem || viajante.nome, dataRelatorio: v.dataRelatorio || hoje,
     assinatura: { nome: viajante.nome, cargo: viajante.cargo || "" },
     visto: { nome: viajante.visto_nome || "", cargo: viajante.visto_cargo || "" } };
@@ -431,7 +435,9 @@ function dadosPdf(v, viajante, hoje) {
 // PDF de um relatório guardado (fechado ou prévia) — usado pela rota GET do Worker
 export async function gerarPdf(store, relId) {
   const rel = await store.get(K.relatorio(relId));
-  if (!rel) return null;
+  return rel ? pdfDe(store, rel) : null;
+}
+export async function pdfDe(store, rel) {
   const fotos = [];
   for (const c of rel.comprovantes) {
     if (c.mime !== "image/jpeg") continue;
@@ -446,31 +452,44 @@ export async function gerarPdf(store, relId) {
   return { pdf: montarPdf(rel, fotos), nome: nomeArquivo(rel) };
 }
 
-const nomeArquivo = rel => `Relatorio de Despesas de Viagem - ${rel.destino || "viagem"} - ${dataBr(rel.saida).replace(/\//g, "-") || "sem data"}.pdf`
+export const nomeArquivo = rel => `Relatorio de Despesas de Viagem - ${rel.destino || "viagem"} - ${dataBr(rel.saida).replace(/\//g, "-") || "sem data"}.pdf`
   .normalize("NFD").replace(/[̀-ͯ]/g, "");
 
-async function guardarRelatorio(ctx, tel, v, viajante, hoje, previa) {
+export async function guardarRelatorio(ctx, tel, v, viajante, hoje, previa) {
   const relId = novoId();
   const rel = { ...dadosPdf(v, viajante, hoje), tel, relId, previa: !!previa, etapa: null, financeiro: viajante.financeiro || {} };
+  delete rel.proximo;
   await ctx.store.put(K.relatorio(relId), rel);
   return rel;
 }
 
-const nomePlanilha = rel => nomeArquivo(rel).replace(/^Relatorio de Despesas de Viagem/, "Importacao financeiro").replace(/\.pdf$/, ".xls");
+export const nomePlanilha = rel => nomeArquivo(rel).replace(/^Relatorio de Despesas de Viagem/, "Importacao financeiro").replace(/\.pdf$/, ".xls");
 
 // Planilha de importação do sistema financeiro (uma linha por lançamento), já guardada em K.relatorio
-export async function gerarPlanilha(store, relId) {
-  const rel = await store.get(K.relatorio(relId));
-  if (!rel) return null;
-  return { xls: montarXls(linhasPlanilha(rel, { financeiro: rel.financeiro })), nome: nomePlanilha(rel) };
+// Só o painel do administrador chama isto. Vários relatórios → uma planilha só, na ordem dada.
+export async function gerarPlanilha(store, relIds) {
+  const ids = Array.isArray(relIds) ? relIds : [relIds];
+  const rels = [];
+  for (const id of ids) { const r = await store.get(K.relatorio(id)); if (r) rels.push(r); }
+  if (!rels.length) return null;
+  const linhas = rels.flatMap(rel => linhasPlanilha(rel, { financeiro: rel.financeiro }));
+  const nome = rels.length === 1 ? nomePlanilha(rels[0]) : `Importacao financeiro - ${rels.length} relatorios.xls`;
+  return { xls: montarXls(linhas), nome, rels };
 }
 
-async function enviarPlanilha(ctx, tel, rel) {
-  const semCnpj = rel.itens.filter(i => !i.cnpj).map(i => i.n);
-  const legenda = `📊 Planilha de importação do financeiro: ${rel.itens.length} lançamentos, R$ ${reais(totais(rel).subtotal)}`
-    + (semCnpj.length ? `\nSem CNPJ: nº ${semCnpj.join(", ")} (se precisar: _corrigir ${semCnpj[0]} cnpj 00.000.000/0000-00_)` : "")
-    + (rel.centroCusto || rel.financeiro?.centro_custo ? "" : "\nSem centro de custo (se precisar: _centro de custo Missões_)");
-  return ctx.wa.arquivo(tel, await ctx.link("p", rel.relId), nomePlanilha(rel), legenda);
+// Guarda o relatório enviado no índice do painel do administrador
+export async function registrarEnviado(ctx, rel, origem) {
+  const lista = (await ctx.store.get(K.enviados)) || [];
+  lista.push({ relId: rel.relId, tel: rel.tel, nome: rel.assinatura?.nome || "", quem: rel.quem, destino: rel.destino, estado: rel.estado,
+    saida: rel.saida, retorno: rel.retorno, total: totais(rel).subtotal, itens: rel.itens.length, semCnpj: rel.itens.filter(i => !i.cnpj).length,
+    enviado: ctx.agora(), origem, importado: null });
+  await ctx.store.put(K.enviados, lista.slice(-2000));
+  const hist = (await ctx.store.get(K.historico(rel.tel))) || [];
+  hist.push({ relId: rel.relId, destino: rel.destino, estado: rel.estado, saida: rel.saida, retorno: rel.retorno, total: totais(rel).subtotal, fechado: rel.dataRelatorio });
+  await ctx.store.put(K.historico(rel.tel), hist.slice(-50));
+  // aviso opcional ao administrador pelo WhatsApp
+  const adm = lerTelefone(ctx.env.ADMIN_WHATSAPP || "");
+  if (adm && ctx.wa) await ctx.wa.texto(adm, `🧾 Novo relatório de viagem enviado por ${rel.assinatura?.nome || rel.quem}: ${rel.destino}${rel.estado ? " – " + rel.estado : ""}, ${rel.itens.length} lançamentos, R$ ${reais(totais(rel).subtotal)}.\nA planilha está no painel do administrador.`).catch(e => console.error("aviso admin:", e.message));
 }
 
 async function enviarPdf(ctx, tel, v, viajante, hoje, previa) {
@@ -488,18 +507,15 @@ async function enviarPdf(ctx, tel, v, viajante, hoje, previa) {
     const ext = c.mime === "application/pdf" ? "pdf" : c.mime.split("/")[1];
     await ctx.wa.arquivo(tel, await ctx.link("a", c.id), `Comprovante ${its.map(i => i.n).join("-")}.${ext}`, `Comprovante do lançamento ${its.map(i => "nº " + i.n).join(", ")}`);
   }
-  await enviarPlanilha(ctx, tel, rel);
   return rel;
 }
 
 async function fechar(ctx, tel, v, viajante, hoje) {
   v.dataRelatorio = hoje;
   const rel = await enviarPdf(ctx, tel, v, viajante, hoje, false);
-  const hist = (await ctx.store.get(K.historico(tel))) || [];
-  hist.push({ relId: rel.relId, destino: v.destino, estado: v.estado, saida: v.saida, retorno: v.retorno, total: totais(v).subtotal, fechado: hoje });
-  await ctx.store.put(K.historico(tel), hist.slice(-50));
+  await registrarEnviado(ctx, rel, "whatsapp");
   await ctx.store.delete(K.viagem(tel));
-  return ctx.wa.texto(tel, "✅ Relatório fechado. Imprima, assine e entregue com os comprovantes originais.\nPara a próxima viagem, é só mandar a foto da primeira nota ou *nova viagem*.");
+  return ctx.wa.texto(tel, "✅ Relatório enviado ao financeiro. Imprima, assine e entregue com os comprovantes originais.\nPara a próxima viagem, é só mandar a foto da primeira nota ou *nova viagem*.");
 }
 
 async function listarHistorico(ctx, tel) {
@@ -514,5 +530,4 @@ async function reenviar(ctx, tel, n) {
   if (!h) return ctx.wa.texto(tel, "Não achei esse relatório. Mande *relatórios* para ver a lista.");
   const rel = await ctx.store.get(K.relatorio(h.relId));
   await ctx.wa.arquivo(tel, await ctx.link("r", h.relId), nomeArquivo(rel || h), `📄 ${h.destino} · R$ ${reais(h.total)}`);
-  if (rel) await enviarPlanilha(ctx, tel, rel);
 }
