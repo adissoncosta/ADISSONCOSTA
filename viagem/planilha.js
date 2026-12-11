@@ -6,7 +6,7 @@
 //                                         fornecedor, documento, centroCusto, observacoes }]
 // montarXls(linhas) → Uint8Array
 
-import { ordenarItens, dataBr } from "./pdf.js";
+import { ordenarItens } from "./pdf.js";
 import { documento } from "../nfse/documentos.js";
 
 export const CABECALHO = ["Data de Competência", "Data de Vencimento", "Data de Pagamento", "Valor", "Categoria", "Descrição",
@@ -24,26 +24,61 @@ export const ORIENTACOES = [
 // Tira os caracteres proibidos pelas orientações do modelo e os espaços sobrando
 export const limpar = s => String(s ?? "").replace(/['"!@#%¨&*()ªº§+_\-?°[\]{}:;–—]/g, " ").replace(/\s+/g, " ").trim();
 
-const ROTULO_DOC = doc => /^\d+$/.test(doc) ? "NF " + doc : "Doc " + doc;
+// Padrões do extrato do sistema financeiro (lançamentos de "RELATÓRIO DE VIAGEM" já importados)
+export const CENTRO_CUSTO = "MINISTÉRIO DE MISSÕES";
+export const CATEGORIAS_FIN = ["VIAGENS E ESTADIAS DE DIRETORES", "VIAGENS E ESTADIAS DE SUPERVISORES",
+  "VIAGENS ESTADIAS DO DIRETOR INTERNACIONAL", "VIAGENS E ESTADIAS DE MISSIONÁRIOS"];
+// Tipo de despesa do relatório → como o extrato descreve
+export const DESCRICAO_DESPESA = {
+  Abastecimento: "DESPESA COM COMBUSTÍVEIS", Alimentação: "DESPESA COM LANCHES E REFEIÇÕES", Hospedagem: "DESPESA COM HOSPEDAGEM",
+  Estacionamento: "DESPESA COM ESTACIONAMENTO", Pedágio: "DESPESA COM PEDÁGIOS", Transporte: "DESPESA COM LOCOMOÇÃO",
+  Passagem: "DESPESA COM PASSAGENS", Material: "DESPESA COM MATERIAIS", Outros: "DESPESAS DIVERSAS",
+};
+
+// Categoria do plano de contas: a configurada para o viajante, senão pelo cargo (diretor ou supervisor)
+export function categoriaPadrao(rel) {
+  const fin = rel.financeiro || {};
+  if (fin.categoria) return fin.categoria;
+  const cargo = semAcentoMaiusc(rel.assinatura?.cargo || "");
+  if (/DIRETOR INTERNACIONAL/.test(cargo)) return CATEGORIAS_FIN[2];
+  return /DIRETOR/.test(cargo) ? CATEGORIAS_FIN[0] : CATEGORIAS_FIN[1];
+}
+const semAcentoMaiusc = s => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+
+// "Pr. Elias Torres Rosa" → "PR ELIAS TORRES", como no extrato
+const TITULOS = new Set(["PR", "PRA", "PASTOR", "PASTORA", "MISS", "MISSIONARIO", "MISSIONARIA", "EV", "EVANGELISTA", "BP", "BISPO", "DIAC", "PRESB", "APOSTOLO"]);
+const LIGACOES = new Set(["DA", "DE", "DO", "DAS", "DOS", "E"]);
+export function nomeExtrato(rel) {
+  const fin = rel.financeiro || {};
+  if (fin.nome_extrato) return limpar(fin.nome_extrato).toUpperCase();
+  const partes = limpar(String(rel.assinatura?.nome || rel.quem || "").replace(/\./g, " ")).toUpperCase().split(" ").filter(Boolean);
+  const titulo = partes.length && TITULOS.has(semAcentoMaiusc(partes[0])) ? partes.shift() : "PR";
+  return [titulo, ...partes.filter(p => !LIGACOES.has(p)).slice(0, 2)].join(" ");
+}
+
+// Data de vencimento e de pagamento do relatório: a definida no painel, senão o dia em que foi enviado
+export const dataPagamento = rel => rel.dataPagamento || rel.dataRelatorio || "";
 
 export function linhasPlanilha(rel, viajante = {}) {
-  const fin = viajante.financeiro || {};
-  const categorias = fin.categorias || {};
-  const periodo = rel.saida ? `${dataBr(rel.saida).slice(0, 5)} a ${dataBr(rel.retorno).slice(0, 5)}/${(rel.retorno || rel.saida).slice(0, 4)}` : "";
+  const fin = viajante.financeiro || rel.financeiro || {};
+  rel = { ...rel, financeiro: fin };
+  const quem = nomeExtrato(rel), destino = limpar(rel.destino || "").toUpperCase();
+  const categoria = rel.categoriaFin || categoriaPadrao(rel);
   return ordenarItens(rel.itens).map(it => {
-    const pag = fin.pagamento === "vazio" ? "" : fin.pagamento === "fechamento" ? (rel.dataRelatorio || it.data) : it.data;
+    const pag = fin.pagamento === "vazio" ? "" : fin.pagamento === "despesa" ? it.data : dataPagamento(rel) || it.data;
     const doc = documento(it.cnpj || "");
+    const nf = it.doc && /^\d+$/.test(it.doc) && it.despesa !== "Pedágio" ? ` NFe ${it.doc}` : "";
     return {
       competencia: it.data,
-      vencimento: it.data,
+      vencimento: pag,
       pagamento: pag,
       valor: -Math.abs(Number(it.valor)),
-      categoria: limpar(it.categoriaFin || categorias[it.despesa] || it.despesa),
-      descricao: limpar(`${it.despesa} viagem ${rel.destino || ""} ${rel.estado || ""}${it.doc ? ", Ref " + ROTULO_DOC(it.doc) : ""}`),
-      fornecedor: limpar(it.favorecido),
+      categoria: limpar(it.categoriaFin || (fin.categorias || {})[it.despesa] || categoria),
+      descricao: limpar(`${DESCRICAO_DESPESA[it.despesa] || "DESPESA COM " + it.despesa.toUpperCase()}${nf}, RELATÓRIO DE VIAGEM ${quem}${destino ? " VIAGEM A " + destino : ""}`),
+      fornecedor: limpar(it.favorecido).toUpperCase(),
       documento: doc ? doc.numero : "",
-      centroCusto: limpar(rel.centroCusto || fin.centro_custo || ""),
-      observacoes: limpar([`Relatório de viagem ${rel.destino || ""} ${rel.estado || ""} ${periodo}`, rel.quem, it.obs].filter(Boolean).join(", ")),
+      centroCusto: limpar(rel.centroCusto || fin.centro_custo || CENTRO_CUSTO),
+      observacoes: limpar(it.obs || ""),
     };
   });
 }

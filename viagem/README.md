@@ -20,7 +20,7 @@ O WhatsApp continua como opção: quem preferir manda as fotos para o número do
 
 - Lista dos relatórios enviados, os mais novos primeiro, com *Novo* / *Importado* e o aviso **N sem CNPJ**.
 - **Excel** de um relatório, ou marque vários e **Baixar selecionados (Excel)**: uma planilha só. Depois ele oferece marcar como *importado*.
-- **Detalhes**: centro de custo, CNPJ e categoria de cada lançamento (o que sair na planilha), foto de cada comprovante e o PDF.
+- **Detalhes**: categoria, centro de custo e data de vencimento/pagamento do relatório, CNPJ de cada lançamento, a descrição como sai na planilha, a foto de cada comprovante e o PDF.
 - **Links dos viajantes**, com *Copiar link* para mandar a cada pastor.
 
 ## O que ele faz
@@ -41,22 +41,26 @@ O WhatsApp continua como opção: quem preferir manda as fotos para o número do
 
 Só sai no painel do financeiro. É um `.xls` com as abas **Dados** e **Orientações** do modelo, com os mesmos formatos de célula (datas `dd/mm/yyyy`, valor `#,##0.00`, texto `@`) e sem fórmulas:
 
+Os valores seguem o padrão do **extrato do sistema financeiro** (os relatórios de viagem já importados): o pastor só informa o tipo de despesa, e o resto sai preenchido.
+
 | Coluna | Preenchida com | Exemplo |
 |---|---|---|
-| Data de Competência | Data da despesa | 16/10/2026 |
-| Data de Vencimento | Data da despesa | 16/10/2026 |
-| Data de Pagamento | Data da despesa (configurável, veja `financeiro.pagamento`) | 16/10/2026 |
-| Valor | Valor **negativo** (despesa), como no modelo | -25,98 |
-| Categoria | A despesa, ou a categoria do plano de contas configurada em `financeiro.categorias` | Alimentação |
-| Descrição | Despesa + viagem + nº do documento | Alimentação viagem Cuiabá MT, Ref NF 92487 |
-| Cliente/Fornecedor | Favorecido | WMS Supermercados do Brasil Ltda |
+| Data de Competência | Data da nota | 16/10/2026 |
+| Data de Vencimento | Data de pagamento do relatório: o dia em que foi enviado, ou a que você puser no painel | 23/11/2026 |
+| Data de Pagamento | A mesma do vencimento | 23/11/2026 |
+| Valor | Valor **negativo** (despesa) | -25,98 |
+| Categoria | `VIAGENS E ESTADIAS DE DIRETORES` se o cargo do viajante tem "Diretor", senão `VIAGENS E ESTADIAS DE SUPERVISORES` (troque no painel ou com `financeiro.categoria`) | VIAGENS E ESTADIAS DE DIRETORES |
+| Descrição | Tipo da despesa no texto do extrato + NFe + relatório, pastor e destino | DESPESA COM LANCHES E REFEIÇÕES NFe 92487, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ |
+| Cliente/Fornecedor | Favorecido, em maiúsculas | WMS SUPERMERCADOS DO BRASIL LTDA |
 | CNPJ/CPF | CNPJ do emitente, só números (validado; nas NFC-e é conferido pela chave de acesso) | 93209765054047 |
-| Centro de Custo | O do relatório no painel ou `financeiro.centro_custo` | Missões |
-| Observações | Relatório, período, quem viajou e a observação do lançamento | Relatório de viagem Cuiabá MT 15/10 a 19/10/2026, Pr. Elias Torres Rosa e Esposa, Para dinâmica com pastores |
+| Centro de Custo | Sempre `MINISTÉRIO DE MISSÕES` (dá para trocar por relatório no painel) | MINISTÉRIO DE MISSÕES |
+| Observações | A observação do lançamento, se houver | Para dinâmica com pastores |
+
+Tipo de despesa → início da descrição: Abastecimento → DESPESA COM COMBUSTÍVEIS · Alimentação → DESPESA COM LANCHES E REFEIÇÕES · Hospedagem → DESPESA COM HOSPEDAGEM · Estacionamento → DESPESA COM ESTACIONAMENTO · Pedágio → DESPESA COM PEDÁGIOS · Transporte → DESPESA COM LOCOMOÇÃO · Passagem → DESPESA COM PASSAGENS · Material → DESPESA COM MATERIAIS · Outros → DESPESAS DIVERSAS. O "NFe" só entra quando o nº do documento é uma nota (não em voucher nem em extrato de tag).
 
 - Os caracteres proibidos pelas orientações do modelo (`' " ! @ # % ¨ & * ( ) ª º § + _ - ? ° [ { } ] : ;`) são trocados por espaço, e os espaços sobrando são tirados.
-- O painel mostra quais lançamentos ficaram **sem CNPJ** (ex.: voucher de estacionamento). Corrija em *Detalhes* antes de baixar.
-- Se o sistema recusar uma categoria, troque em *Detalhes* ou configure `financeiro.categorias` com os nomes exatos do plano de contas.
+- O "-" do extrato (`NF-e`, ` - RELATÓRIO`) vira `NFe` e vírgula, porque as orientações da planilha de importação proíbem o hífen.
+- O painel mostra quais lançamentos ficaram **sem CNPJ** (ex.: voucher de estacionamento). Corrija em *Detalhes* antes de baixar; lá também aparece a descrição de cada linha como vai sair na planilha.
 
 ## Comandos no WhatsApp
 
@@ -128,9 +132,8 @@ JSON com quem pode usar e o que sai nas assinaturas do relatório:
     "visto_nome": "Pr. Joel Moreira dos Santos",
     "visto_cargo": "Diretor Nacional de Missões",
     "financeiro": {
-      "centro_custo": "Missões",
-      "pagamento": "despesa",
-      "categorias": { "Alimentação": "Alimentação", "Pedágio": "Pedágio", "Estacionamento": "Estacionamento" }
+      "categoria": "VIAGENS E ESTADIAS DE DIRETORES",
+      "nome_extrato": "PR ELIAS TORRES"
     }
   }
 ]
@@ -144,9 +147,11 @@ JSON com quem pode usar e o que sai nas assinaturas do relatório:
 | `nome`, `cargo` | Bloco de assinatura do viajante (à direita) |
 | `quem` | Opcional. Sugestão para o campo QUEM (o viajante responde `1` para usar) |
 | `visto_nome`, `visto_cargo` | Bloco VISTOS (quem aprova) |
-| `financeiro.centro_custo` | Opcional. Centro de custo padrão da planilha (dá para trocar por relatório no painel) |
-| `financeiro.pagamento` | Opcional. Data de Pagamento: `despesa` (padrão, a data da nota), `fechamento` (o dia do envio) ou `vazio` |
-| `financeiro.categorias` | Opcional. Troca a despesa pela categoria do plano de contas (ex.: `{"Pedágio": "Pedágios e Estacionamentos"}`) |
+| `financeiro.categoria` | Opcional. Categoria do plano de contas. Sem ela: `VIAGENS E ESTADIAS DE DIRETORES` se o `cargo` tem "Diretor" (ou `VIAGENS ESTADIAS DO DIRETOR INTERNACIONAL` para "Diretor Internacional"), senão `VIAGENS E ESTADIAS DE SUPERVISORES` |
+| `financeiro.nome_extrato` | Opcional. Como o nome sai na descrição. Sem ele: título + dois primeiros nomes (`Pr. Elias Torres Rosa` → `PR ELIAS TORRES`) |
+| `financeiro.centro_custo` | Opcional. Troca o `MINISTÉRIO DE MISSÕES` |
+| `financeiro.pagamento` | Opcional. `despesa` põe a data da nota no vencimento/pagamento; `vazio` deixa em branco. Sem ele: a data do relatório |
+| `financeiro.categorias` | Opcional. Categoria diferente para um tipo de despesa (ex.: `{"Pedágio": "PEDÁGIOS"}`) |
 
 ### 4. Publicar (GitHub Actions + Cloudflare)
 

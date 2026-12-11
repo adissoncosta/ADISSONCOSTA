@@ -12,9 +12,10 @@
 import { assinar, iguais } from "./cripto.js";
 import {
   K, viajantes, novaViagem, lancar, corrigir, salvarArquivo, apagarArquivo, lerArquivo, novoId, base64, dadosPdf,
-  pdfDe, gerarPdf, gerarPlanilha, guardarRelatorio, registrarEnviado, nomeArquivo, UFS, ORDEM, semAcento, foraDoPeriodo, MAX_ARQUIVO, totais,
+  pdfDe, gerarPdf, gerarPlanilha, guardarRelatorio, registrarEnviado, nomeArquivo, UFS, ORDEM, semAcento, foraDoPeriodo, MAX_ARQUIVO, totais, ordenarItens,
 } from "./relatorio.js";
 import { CATEGORIAS } from "./leitor.js";
+import { linhasPlanilha, categoriaPadrao, CATEGORIAS_FIN, CENTRO_CUSTO } from "./planilha.js";
 import { agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
 import { PAGINA_VIAJANTE, PAGINA_ADMIN, JS_VIAJANTE, JS_ADMIN, CSS } from "./paginas.js";
 
@@ -257,6 +258,12 @@ async function rotaAdmin(ctx, req, resto) {
     if (m === "PATCH") {
       const c = await req.json().catch(() => ({}));
       if ("centroCusto" in c) rel.centroCusto = String(c.centroCusto || "").trim().slice(0, 80);
+      if ("categoria" in c) rel.categoriaFin = String(c.categoria || "").trim().slice(0, 80);
+      if ("dataPagamento" in c) {
+        const d = String(c.dataPagamento || "");
+        if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return erro("Data de pagamento inválida.");
+        rel.dataPagamento = d;
+      }
       for (const [n, mud] of Object.entries(c.itens || {})) {
         const it = rel.itens.find(x => x.n === Number(n));
         if (!it) continue;
@@ -295,13 +302,17 @@ async function rotaAdmin(ctx, req, resto) {
 
 function vistaAdmin(rel) {
   const fin = rel.financeiro || {};
+  const linhas = linhasPlanilha(rel, { financeiro: fin });
+  const porN = new Map(ordenarItens(rel.itens).map((i, k) => [i.n, linhas[k]]));
   return {
     relId: rel.relId, nome: rel.assinatura?.nome, quem: rel.quem, destino: rel.destino, estado: rel.estado, motivo: rel.motivo,
     saida: rel.saida, retorno: rel.retorno, adiantado: rel.adiantado || 0, total: totais(rel).subtotal, descricao: rel.descricao,
-    centroCusto: rel.centroCusto || "", centroCustoPadrao: fin.centro_custo || "",
+    centroCusto: rel.centroCusto || "", centroCustoPadrao: fin.centro_custo || CENTRO_CUSTO,
+    categoria: rel.categoriaFin || "", categoriaPadrao: categoriaPadrao(rel), categorias: CATEGORIAS_FIN,
+    dataPagamento: rel.dataPagamento || "", dataPagamentoPadrao: rel.dataRelatorio || "",
     itens: [...rel.itens].sort((a, b) => (a.data || "9").localeCompare(b.data || "9") || a.n - b.n).map(i => ({
       n: i.n, data: i.data, doc: i.doc, cnpj: i.cnpj || "", favorecido: i.favorecido, despesa: i.despesa, valor: i.valor, obs: i.obs || "",
-      categoria: i.categoriaFin || (fin.categorias || {})[i.despesa] || i.despesa, comprovante: i.comprovante || null,
+      categoria: porN.get(i.n)?.categoria || "", descricao: porN.get(i.n)?.descricao || "", comprovante: i.comprovante || null,
     })),
   };
 }

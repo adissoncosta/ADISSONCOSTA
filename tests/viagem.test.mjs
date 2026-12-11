@@ -23,14 +23,25 @@ assert(pdf.slice(xref, xref + 4) === "xref", "PDF xref offset is right");
 
 // ---- planilha do financeiro ----
 assert(limpar(" ConectCar - Tag (Pedágio): nº 1!  ") === "ConectCar Tag Pedágio n 1", "forbidden characters removed: " + limpar(" ConectCar - Tag (Pedágio): nº 1!  "));
-const relP = { destino: "Cuiabá", estado: "MT", quem: "Pr. Elias", saida: "2026-10-15", retorno: "2026-10-19", dataRelatorio: "2026-11-23", centroCusto: "Missões",
+const relP = { destino: "Cuiabá", estado: "MT", quem: "Pr. Elias", saida: "2026-10-15", retorno: "2026-10-19", dataRelatorio: "2026-11-23",
+  assinatura: { nome: "Pr. Elias Torres Rosa", cargo: "Diretor de Missões Sul, Sudeste e Centro Oeste" },
   itens: [{ n: 2, data: "2026-10-16", doc: "92487", cnpj: "93209765054047", favorecido: "WMS Supermercados do Brasil Ltda", obs: "Para dinâmica", despesa: "Alimentação", valor: 25.98 },
-          { n: 1, data: "2026-10-15", doc: "30384.261013-0037", cnpj: "", favorecido: "Aeropark Estacionamento", despesa: "Estacionamento", valor: 110.95 }] };
-let lp = linhasPlanilha(relP, { financeiro: { categorias: { "Alimentação": "Despesas de Viagem" } } });
-assert(lp.length === 2 && lp[0].competencia === "2026-10-15" && lp[0].valor === -110.95 && lp[0].descricao === "Estacionamento viagem Cuiabá MT, Ref Doc 30384.261013 0037"
-  && lp[1].categoria === "Despesas de Viagem" && lp[1].documento === "93209765054047" && lp[1].centroCusto === "Missões"
-  && lp[1].observacoes === "Relatório de viagem Cuiabá MT 15/10 a 19/10/2026, Pr. Elias, Para dinâmica" && lp[1].pagamento === "2026-10-16", "spreadsheet rows: " + JSON.stringify(lp));
-assert(linhasPlanilha(relP, { financeiro: { pagamento: "vazio" } })[0].pagamento === "" && linhasPlanilha(relP, { financeiro: { pagamento: "fechamento" } })[0].pagamento === "2026-11-23", "payment date options");
+          { n: 1, data: "2026-10-15", doc: "30384.261013-0037", cnpj: "", favorecido: "Aeropark Estacionamento", despesa: "Estacionamento", valor: 110.95 },
+          { n: 3, data: "2026-10-19", doc: "QOX2H61", cnpj: "", favorecido: "ConectCar", despesa: "Pedágio", valor: 56.08 }] };
+let lp = linhasPlanilha(relP);
+assert(lp.length === 3 && lp[0].competencia === "2026-10-15" && lp[0].valor === -110.95
+  && lp[0].descricao === "DESPESA COM ESTACIONAMENTO, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ"
+  && lp[1].descricao === "DESPESA COM LANCHES E REFEIÇÕES NFe 92487, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ"
+  && lp[2].descricao === "DESPESA COM PEDÁGIOS, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ"
+  && lp.every(l => l.categoria === "VIAGENS E ESTADIAS DE DIRETORES" && l.centroCusto === "MINISTÉRIO DE MISSÕES" && l.vencimento === "2026-11-23" && l.pagamento === "2026-11-23")
+  && lp[1].fornecedor === "WMS SUPERMERCADOS DO BRASIL LTDA" && lp[1].documento === "93209765054047" && lp[1].observacoes === "Para dinâmica", "spreadsheet rows follow the statement: " + JSON.stringify(lp));
+const sup = linhasPlanilha({ ...relP, assinatura: { nome: "Pastor José Roberto Dirane", cargo: "Supervisor Regional" } })[0];
+assert(sup.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && sup.descricao.endsWith("RELATÓRIO DE VIAGEM PASTOR JOSÉ ROBERTO VIAGEM A CUIABÁ"), "supervisor category and short name: " + JSON.stringify(sup));
+const aj = linhasPlanilha({ ...relP, categoriaFin: "VIAGENS E ESTADIAS DE SUPERVISORES", centroCusto: "MISSÕES INTERNACIONAL", dataPagamento: "2026-11-30" },
+  { financeiro: { nome_extrato: "PR ELIAS", categorias: { Pedágio: "PEDÁGIOS" } } });
+assert(aj[0].categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && aj[2].categoria === "PEDÁGIOS" && aj[0].centroCusto === "MISSÕES INTERNACIONAL"
+  && aj[0].pagamento === "2026-11-30" && aj[0].descricao.includes("PR ELIAS VIAGEM"), "panel and config overrides: " + JSON.stringify(aj[0]));
+assert(linhasPlanilha(relP, { financeiro: { pagamento: "vazio" } })[0].pagamento === "" && linhasPlanilha(relP, { financeiro: { pagamento: "despesa" } })[0].pagamento === "2026-10-15", "payment date options");
 const xb = montarXls(lp);
 assert(xb.length % 512 === 0 && xb.length >= 512 * 10 && [0xd0, 0xcf, 0x11, 0xe0].every((b, i) => xb[i] === b), "xls is an OLE2 file");
 const ascii = new TextDecoder("utf-16le").decode(xb) + new TextDecoder("utf-16le").decode(xb.slice(1));
