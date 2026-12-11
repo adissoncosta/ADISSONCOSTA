@@ -459,11 +459,10 @@ async function abrir(id) {
     el("div", { class: "linha-flex", style: "justify-content:space-between" }, el("h2", { style: "margin:0" }, (r.destino || "") + (r.estado ? " – " + r.estado : "") + " · " + (r.nome || r.quem)),
       el("button", { type: "button", onclick: () => caixa.classList.add("escondido") }, "Fechar")),
     el("p", { class: "dica" }, r.motivo + " · " + dataBr(r.saida) + " a " + dataBr(r.retorno) + " · " + r.quem + " · Total R$ " + reais(r.total) + (r.adiantado ? " · adiantado R$ " + reais(r.adiantado) : "")),
-    el("div", { class: "grade tres", style: "margin:10px 0" },
+    el("div", { class: "grade", style: "margin:10px 0" },
       el("div", {}, el("label", { for: "cat" }, "Categoria"), el("input", { id: "cat", value: r.categoria, placeholder: r.categoriaPadrao, list: "listaCat" }),
         el("datalist", { id: "listaCat" }, ...r.categorias.map(c => el("option", { value: c })))),
-      el("div", {}, el("label", { for: "cc" }, "Centro de custo"), el("input", { id: "cc", value: r.centroCusto, placeholder: r.centroCustoPadrao })),
-      el("div", {}, el("label", { for: "pag" }, "Vencimento e pagamento"), el("input", { id: "pag", type: "date", value: r.dataPagamento || r.dataPagamentoPadrao }))),
+      el("div", {}, el("label", { for: "cc" }, "Centro de custo"), el("input", { id: "cc", value: r.centroCusto, placeholder: r.centroCustoPadrao }))),
     el("div", { class: "rolagem" }, el("table", {}, el("thead", {}, el("tr", {}, ...["", "Data", "Favorecido", "Valor", "CNPJ/CPF", "Descrição na planilha", ""].map((t, k) => el("th", { class: k === 3 ? "num" : "" }, t)))), el("tbody", {}, ...linhas))),
     el("div", { class: "acoes", style: "margin-top:12px" },
       el("button", { class: "principal", type: "button", onclick: salvarDetalhe }, "Salvar ajustes"),
@@ -479,7 +478,7 @@ async function salvarDetalhe() {
   const itens = {};
   for (const inp of document.querySelectorAll("#detalhe input[data-n]")) (itens[inp.dataset.n] ||= {})[inp.dataset.campo] = inp.value;
   try {
-    await api("/api/admin/relatorio/" + aberto.relId, { method: "PATCH", json: { centroCusto: $("cc").value, categoria: $("cat").value, dataPagamento: $("pag").value, itens } });
+    await api("/api/admin/relatorio/" + aberto.relId, { method: "PATCH", json: { centroCusto: $("cc").value, categoria: $("cat").value, itens } });
     dados = await api("/api/admin/relatorios"); desenharLista();
     await abrir(aberto.relId);
     $("msgDetalhe").replaceChildren(el("div", { class: "ok" }, "✓ Ajustes salvos. A planilha já sai com eles."));

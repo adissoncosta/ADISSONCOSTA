@@ -339,11 +339,6 @@ async function rotaAdmin(ctx, req, resto) {
       const c = await req.json().catch(() => ({}));
       if ("centroCusto" in c) rel.centroCusto = String(c.centroCusto || "").trim().slice(0, 80);
       if ("categoria" in c) rel.categoriaFin = String(c.categoria || "").trim().slice(0, 80);
-      if ("dataPagamento" in c) {
-        const d = String(c.dataPagamento || "");
-        if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return erro("Data de pagamento inválida.");
-        rel.dataPagamento = d;
-      }
       for (const [n, mud] of Object.entries(c.itens || {})) {
         const it = rel.itens.find(x => x.n === Number(n));
         if (!it) continue;
@@ -389,7 +384,6 @@ function vistaAdmin(rel) {
     saida: rel.saida, retorno: rel.retorno, adiantado: rel.adiantado || 0, total: totais(rel).subtotal, descricao: rel.descricao,
     centroCusto: rel.centroCusto || "", centroCustoPadrao: fin.centro_custo || CENTRO_CUSTO,
     categoria: rel.categoriaFin || "", categoriaPadrao: categoriaPadrao(rel), categorias: CATEGORIAS_FIN,
-    dataPagamento: rel.dataPagamento || "", dataPagamentoPadrao: rel.dataRelatorio || "",
     itens: [...rel.itens].sort((a, b) => (a.data || "9").localeCompare(b.data || "9") || a.n - b.n).map(i => ({
       n: i.n, data: i.data, doc: i.doc, cnpj: i.cnpj || "", favorecido: i.favorecido, despesa: i.despesa, valor: i.valor, obs: i.obs || "",
       categoria: porN.get(i.n)?.categoria || "", descricao: porN.get(i.n)?.descricao || "", comprovante: i.comprovante || null,

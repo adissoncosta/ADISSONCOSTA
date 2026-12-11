@@ -21,7 +21,7 @@ O WhatsApp continua como opção: quem preferir manda as fotos para o número do
 
 - Lista dos relatórios enviados, os mais novos primeiro, com *Novo* / *Importado* e o aviso **N sem CNPJ**.
 - **Excel** de um relatório, ou marque vários e **Baixar selecionados (Excel)**: uma planilha só. Depois ele oferece marcar como *importado*.
-- **Detalhes**: categoria, centro de custo e data de vencimento/pagamento do relatório, CNPJ de cada lançamento, a descrição como sai na planilha, a foto de cada comprovante e o PDF.
+- **Detalhes**: categoria e centro de custo do relatório, CNPJ de cada lançamento, a descrição como sai na planilha, a foto de cada comprovante e o PDF.
 - **Links dos viajantes**, com *Copiar link* para mandar a cada pastor.
 
 ## O que ele faz
@@ -46,9 +46,9 @@ Os valores seguem o padrão do **extrato do sistema financeiro** (os relatórios
 
 | Coluna | Preenchida com | Exemplo |
 |---|---|---|
-| Data de Competência | Data da nota | 16/10/2026 |
-| Data de Vencimento | Data de pagamento do relatório: o dia em que foi enviado, ou a que você puser no painel | 23/11/2026 |
-| Data de Pagamento | A mesma do vencimento | 23/11/2026 |
+| Data de Competência | Data da nota (as três datas são sempre iguais) | 16/10/2026 |
+| Data de Vencimento | Data da nota | 16/10/2026 |
+| Data de Pagamento | Data da nota | 16/10/2026 |
 | Valor | Valor **negativo** (despesa) | -25,98 |
 | Categoria | `VIAGENS E ESTADIAS DE DIRETORES` se o cargo do viajante tem "Diretor", senão `VIAGENS E ESTADIAS DE SUPERVISORES` (troque no painel ou com `financeiro.categoria`) | VIAGENS E ESTADIAS DE DIRETORES |
 | Descrição | Tipo da despesa no texto do extrato + NFe + relatório, pastor e destino | DESPESA COM LANCHES E REFEIÇÕES NFe 92487, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ |
@@ -151,7 +151,6 @@ JSON com quem pode usar e o que sai nas assinaturas do relatório:
 | `financeiro.categoria` | Opcional. Categoria do plano de contas. Sem ela: `VIAGENS E ESTADIAS DE DIRETORES` se o `cargo` tem "Diretor" (ou `VIAGENS ESTADIAS DO DIRETOR INTERNACIONAL` para "Diretor Internacional"), senão `VIAGENS E ESTADIAS DE SUPERVISORES` |
 | `financeiro.nome_extrato` | Opcional. Como o nome sai na descrição. Sem ele: título + dois primeiros nomes (`Pr. Elias Torres Rosa` → `PR ELIAS TORRES`) |
 | `financeiro.centro_custo` | Opcional. Troca o `MINISTÉRIO DE MISSÕES` |
-| `financeiro.pagamento` | Opcional. `despesa` põe a data da nota no vencimento/pagamento; `vazio` deixa em branco. Sem ele: a data do relatório |
 | `financeiro.categorias` | Opcional. Categoria diferente para um tipo de despesa (ex.: `{"Pedágio": "PEDÁGIOS"}`) |
 
 ### 4. Publicar (GitHub Actions + Cloudflare)
@@ -163,7 +162,7 @@ Em *Settings → Secrets and variables → Actions → New repository secret*, c
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Os mesmos do servidor de preços (README principal) |
 | `ANTHROPIC_API_KEY` | Chave do passo 1 |
 | `VIAGEM_ADMIN_SENHA` | A senha do painel do financeiro (pelo menos 12 caracteres). Só você deve saber |
-| `VIAGEM_WEBHOOK_TOKEN` | Uma senha longa inventada por você (ex.: `openssl rand -hex 24`). Assina os links dos viajantes, o login do painel e os links dos PDFs, e protege o webhook. Trocar ela troca todos os links |
+| `VIAGEM_WEBHOOK_TOKEN` | Opcional. Se não existir, a primeira publicação gera um aleatório e guarda no Cloudflare. Assina os links dos viajantes, o login do painel e os links dos PDFs, e protege o webhook. Trocar ele troca todos os links |
 | `GREENAPI_INSTANCE`, `GREENAPI_TOKEN`, `GREENAPI_URL` | Opcional: dados da instância da Green API |
 | `VIAGEM_ADMIN_WHATSAPP` | Opcional: seu WhatsApp, para receber um aviso a cada relatório enviado |
 | `VIAGEM_VIAJANTES` | O JSON do passo 3 |

@@ -34,15 +34,15 @@ assert(lp.length === 3 && lp[0].competencia === "2026-10-15" && lp[0].valor === 
   && lp[0].descricao === "DESPESA COM ESTACIONAMENTO, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ"
   && lp[1].descricao === "DESPESA COM LANCHES E REFEIÇÕES NFe 92487, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ"
   && lp[2].descricao === "DESPESA COM PEDÁGIOS, RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ"
-  && lp.every(l => l.categoria === "VIAGENS E ESTADIAS DE DIRETORES" && l.centroCusto === "MINISTÉRIO DE MISSÕES" && l.vencimento === "2026-11-23" && l.pagamento === "2026-11-23")
+  && lp.every(l => l.categoria === "VIAGENS E ESTADIAS DE DIRETORES" && l.centroCusto === "MINISTÉRIO DE MISSÕES" && l.vencimento === l.competencia && l.pagamento === l.competencia)
   && lp[1].fornecedor === "WMS SUPERMERCADOS DO BRASIL LTDA" && lp[1].documento === "93209765054047" && lp[1].observacoes === "Para dinâmica", "spreadsheet rows follow the statement: " + JSON.stringify(lp));
 const sup = linhasPlanilha({ ...relP, assinatura: { nome: "Pastor José Roberto Dirane", cargo: "Supervisor Regional" } })[0];
 assert(sup.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && sup.descricao.endsWith("RELATÓRIO DE VIAGEM PASTOR JOSÉ ROBERTO VIAGEM A CUIABÁ"), "supervisor category and short name: " + JSON.stringify(sup));
-const aj = linhasPlanilha({ ...relP, categoriaFin: "VIAGENS E ESTADIAS DE SUPERVISORES", centroCusto: "MISSÕES INTERNACIONAL", dataPagamento: "2026-11-30" },
+const aj = linhasPlanilha({ ...relP, categoriaFin: "VIAGENS E ESTADIAS DE SUPERVISORES", centroCusto: "MISSÕES INTERNACIONAL" },
   { financeiro: { nome_extrato: "PR ELIAS", categorias: { Pedágio: "PEDÁGIOS" } } });
 assert(aj[0].categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && aj[2].categoria === "PEDÁGIOS" && aj[0].centroCusto === "MISSÕES INTERNACIONAL"
-  && aj[0].pagamento === "2026-11-30" && aj[0].descricao.includes("PR ELIAS VIAGEM"), "panel and config overrides: " + JSON.stringify(aj[0]));
-assert(linhasPlanilha(relP, { financeiro: { pagamento: "vazio" } })[0].pagamento === "" && linhasPlanilha(relP, { financeiro: { pagamento: "despesa" } })[0].pagamento === "2026-10-15", "payment date options");
+  && aj[0].descricao.includes("PR ELIAS VIAGEM"), "panel and config overrides: " + JSON.stringify(aj[0]));
+assert(lp.every(l => l.competencia === l.vencimento && l.vencimento === l.pagamento) && lp[1].pagamento === "2026-10-16", "the three date columns are the receipt date");
 const xb = montarXls(lp);
 assert(xb.length % 512 === 0 && xb.length >= 512 * 10 && [0xd0, 0xcf, 0x11, 0xe0].every((b, i) => xb[i] === b), "xls is an OLE2 file");
 const ascii = new TextDecoder("utf-16le").decode(xb) + new TextDecoder("utf-16le").decode(xb.slice(1));

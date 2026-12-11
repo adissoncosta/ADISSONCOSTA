@@ -195,10 +195,9 @@ r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, js
 assert(r.status === 400, "invalid CNPJ refused in admin");
 r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { [nm]: { cnpj: "16.577.631/0002-99" } } }, headers: { "X-Relatorio": "" } });
 assert(r.status === 403, "admin changes need the site header (CSRF)");
-j = await corpo(await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { centroCusto: "Missões Centro Oeste", categoria: "VIAGENS E ESTADIAS DE SUPERVISORES", dataPagamento: "2026-11-30", itens: { [nm]: { cnpj: "16.577.631/0002-99", categoria: "Pedágios" } } } }));
+j = await corpo(await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { centroCusto: "Missões Centro Oeste", categoria: "VIAGENS E ESTADIAS DE SUPERVISORES", itens: { [nm]: { cnpj: "16.577.631/0002-99", categoria: "Pedágios" } } } }));
 assert(j.relatorio.itens.find(i => i.n === nm).cnpj === "16577631000299" && j.relatorio.itens.find(i => i.n === nm).categoria === "Pedágios" && j.relatorio.centroCusto === "Missões Centro Oeste"
-  && j.relatorio.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && j.relatorio.itens.find(i => i.n === 1).categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && j.relatorio.dataPagamento === "2026-11-30", "admin fixes CNPJ, category, cost center and payment date");
-assert((await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { dataPagamento: "30/11" } })).status === 400, "bad payment date refused");
+  && j.relatorio.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && j.relatorio.itens.find(i => i.n === 1).categoria === "VIAGENS E ESTADIAS DE SUPERVISORES", "admin fixes CNPJ, category and cost center");
 j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
 assert(j.relatorios[0].semCnpj === 0, "index updated after fix");
 

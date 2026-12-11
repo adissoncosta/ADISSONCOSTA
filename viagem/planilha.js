@@ -56,22 +56,19 @@ export function nomeExtrato(rel) {
   return [titulo, ...partes.filter(p => !LIGACOES.has(p)).slice(0, 2)].join(" ");
 }
 
-// Data de vencimento e de pagamento do relatório: a definida no painel, senão o dia em que foi enviado
-export const dataPagamento = rel => rel.dataPagamento || rel.dataRelatorio || "";
-
 export function linhasPlanilha(rel, viajante = {}) {
   const fin = viajante.financeiro || rel.financeiro || {};
   rel = { ...rel, financeiro: fin };
   const quem = nomeExtrato(rel), destino = limpar(rel.destino || "").toUpperCase();
   const categoria = rel.categoriaFin || categoriaPadrao(rel);
   return ordenarItens(rel.itens).map(it => {
-    const pag = fin.pagamento === "vazio" ? "" : fin.pagamento === "despesa" ? it.data : dataPagamento(rel) || it.data;
     const doc = documento(it.cnpj || "");
     const nf = it.doc && /^\d+$/.test(it.doc) && it.despesa !== "Pedágio" ? ` NFe ${it.doc}` : "";
     return {
+      // competência, vencimento e pagamento: sempre a data da nota
       competencia: it.data,
-      vencimento: pag,
-      pagamento: pag,
+      vencimento: it.data,
+      pagamento: it.data,
       valor: -Math.abs(Number(it.valor)),
       categoria: limpar(it.categoriaFin || (fin.categorias || {})[it.despesa] || categoria),
       descricao: limpar(`${DESCRICAO_DESPESA[it.despesa] || "DESPESA COM " + it.despesa.toUpperCase()}${nf}, RELATÓRIO DE VIAGEM ${quem}${destino ? " VIAGEM A " + destino : ""}`),
