@@ -26,6 +26,7 @@ button:disabled{opacity:.55;cursor:default}
 .foto{width:100%;padding:18px;font-size:17px}
 .dica{color:var(--suave);font-size:13px;margin:6px 0 0}
 .fila div{font-size:14px;padding:6px 0;color:var(--suave)}
+.item.lendo{color:var(--suave);font-size:14px}
 .item{border:1px solid var(--linha);border-radius:10px;padding:12px;margin:0 0 10px}
 .item.alerta{border-color:#e7b54a;background:var(--amarelo2)}
 .item .topo{display:flex;justify-content:space-between;align-items:center;margin:0 0 8px;font-weight:650}
@@ -79,6 +80,7 @@ export const PAGINA_VIAJANTE = cabecalhoHtml("Relatório de Despesas de Viagem",
       <div><label for="saida">Saída</label><input id="saida" type="date"></div>
       <div><label for="retorno">Retorno</label><input id="retorno" type="date"></div>
     </div>
+    <div class="dica escondido" id="autoCab"></div>
     <div class="salvo" id="salvoCab"></div>
   </section>
 
@@ -87,12 +89,14 @@ export const PAGINA_VIAJANTE = cabecalhoHtml("Relatório de Despesas de Viagem",
     <input id="arquivo" type="file" accept="image/*,application/pdf" multiple class="escondido">
     <button id="fotografar" class="principal foto" type="button">📷 Fotografar ou escolher nota / recibo</button>
     <div style="margin-top:10px"><label for="obs">Observação para as próximas fotos (opcional)</label><input id="obs" placeholder="ex.: para dinâmica com pastores"></div>
-    <p class="dica">Pode mandar várias fotos de uma vez, ou o PDF do comprovante. Cada nota é lida e lançada sozinha; confira os valores abaixo.</p>
+    <p class="dica">Tire a foto e pronto: cada nota é lida e lançada sozinha, mesmo que você feche o site. Pode mandar várias fotos de uma vez, ou o PDF do comprovante. O destino e as datas da viagem também são preenchidos pelas notas.</p>
     <div id="fila" class="fila"></div>
   </section>
 
   <section class="cartao">
     <h2>3. Lançamentos</h2>
+    <div id="avisos"></div>
+    <div id="lendo"></div>
     <div id="itens"></div>
     <div class="total"><span>Total</span><span id="total">R$ 0,00</span></div>
     <details id="manual" style="margin-top:8px"><summary>+ Lançar sem foto</summary>
@@ -223,10 +227,43 @@ function desenhar(v) {
   if (!vv.quem && document.activeElement !== $("quem")) $("quem").placeholder = estado.viajante.quem;
   if (document.activeElement !== $("adiantado")) $("adiantado").value = vv.adiantado ? reais(vv.adiantado) : "";
   $("total").textContent = "R$ " + reais(vv.total);
+  const NOMES = { destino: "destino", estado: "estado", saida: "saída", retorno: "retorno" };
+  const auto = (vv.auto || []).filter(k => NOMES[k]);
+  $("autoCab").textContent = auto.length ? "📎 Preenchido pelas notas: " + auto.map(k => NOMES[k]).join(", ") + ". Confira e corrija se precisar." : "";
+  $("autoCab").classList.toggle("escondido", !auto.length);
+  $("avisos").replaceChildren(...(vv.avisos || []).length ? [el("div", { class: "aviso" }, vv.avisos.join(" "), " ",
+    el("button", { type: "button", onclick: async () => { try { desenhar((await api(base + "avisos/lidos", { method: "POST" })).viagem); } catch (e) { mostrarFalha(e.message); } } }, "OK"))] : []);
+  $("lendo").replaceChildren(
+    ...(vv.pendentes || []).map(p => el("div", { class: "item lendo" }, "⏳ Lendo " + (p.nome ? "“" + p.nome + "”" : "a foto") + "… o lançamento aparece aqui sozinho.")),
+    ...(vv.falhas || []).map(f => el("div", { class: "item alerta" },
+      el("div", { class: "aviso" }, "🤔 " + f.problema),
+      el("div", { class: "acoes" },
+        el("a", { class: "botao", href: base + "comprovante/" + f.id, target: "_blank", rel: "noopener noreferrer" }, "Ver foto"),
+        el("button", { type: "button", onclick: () => falha(f, "tentar") }, "Tentar de novo"),
+        el("button", { type: "button", onclick: () => { falha(f, "descartar"); $("manual").open = true; $("mValor").focus(); } }, "Lançar à mão"),
+        el("button", { class: "perigo", type: "button", onclick: () => falha(f, "descartar") }, "Descartar")))));
   const lista = $("itens");
-  if (!vv.itens.length) { lista.replaceChildren(el("p", { class: "dica" }, "Nenhum lançamento ainda. Fotografe a primeira nota.")); }
+  const esperando = (vv.pendentes || []).length;
+  if (!vv.itens.length) { lista.replaceChildren(esperando ? "" : el("p", { class: "dica" }, "Nenhum lançamento ainda. Fotografe a primeira nota.")); }
   else lista.replaceChildren(...vv.itens.map(itemCartao));
   $("previa").classList.toggle("escondido", !vv.itens.length);
+  vigiar(esperando);
+}
+
+// Enquanto houver fotos sendo lidas, atualiza a tela a cada 3 s (sem atrapalhar quem está digitando)
+let vigia = null;
+function vigiar(esperando) {
+  clearTimeout(vigia);
+  if (!esperando) return;
+  vigia = setTimeout(async () => {
+    const digitando = document.activeElement && document.activeElement.closest && document.activeElement.closest("#itens, #manual");
+    if (digitando) return vigiar(esperando);
+    try { const e = await api(base + "estado"); desenhar(e.viagem); } catch (err) { vigiar(esperando); }
+  }, 3000);
+}
+async function falha(f, acao) {
+  try { desenhar((await api(base + "falha/" + f.id + (acao === "tentar" ? "/tentar" : ""), { method: acao === "tentar" ? "POST" : "DELETE" })).viagem); }
+  catch (e) { mostrarFalha(e.message); }
 }
 
 function itemCartao(it) {
@@ -291,17 +328,16 @@ async function enviarArquivos(lista) {
   let i = 0;
   for (const arq of lista) {
     i++;
-    const linha = el("div", {}, "⏳ Lendo " + (lista.length > 1 ? "nota " + i + " de " + lista.length : "a nota") + "…");
+    const linha = el("div", {}, "📤 Enviando " + (lista.length > 1 ? "foto " + i + " de " + lista.length : "a foto") + "…");
     fila.append(linha);
     try {
       const { blob, tipo } = await preparar(arq);
       const r = await api(base + "comprovante?obs=" + encodeURIComponent(obs) + "&nome=" + encodeURIComponent(arq.name || ""), { method: "POST", body: blob, headers: { "Content-Type": tipo } });
       desenhar(r.viagem);
-      if (r.problema) linha.textContent = "🤔 " + (arq.name || "Foto") + ": " + r.problema;
-      else linha.textContent = "✅ " + (r.lancados.length ? "Lançado: nº " + r.lancados.map(x => x.n).join(", ") : "") + (r.repetidos.length ? (r.lancados.length ? " · " : "") + "parece repetido (já está no nº " + r.repetidos.join(", ") + "), não lancei de novo" : "");
+      linha.textContent = "✅ Foto recebida. Estou lendo e já lanço sozinho.";
     } catch (e) { linha.textContent = "❌ " + (arq.name || "Foto") + ": " + e.message; }
   }
-  setTimeout(() => { for (const d of [...fila.children]) if (d.textContent.startsWith("✅")) d.remove(); }, 8000);
+  setTimeout(() => { for (const d of [...fila.children]) if (d.textContent.startsWith("✅")) d.remove(); }, 6000);
 }
 
 async function lancarManual() {
@@ -315,6 +351,7 @@ async function lancarManual() {
 
 async function enviarRelatorio() {
   const v = estado.viagem;
+  if (v && v.pendentes && v.pendentes.length) return mostrarFalha("Aguarde: ainda estou lendo " + (v.pendentes.length === 1 ? "1 foto." : v.pendentes.length + " fotos."));
   if (!v || !v.itens.length) return mostrarFalha("Lance pelo menos uma nota antes de enviar.");
   if (!$("descricao").value.trim() && !confirm("O campo \\"Resultados da viagem\\" está em branco. Enviar assim mesmo?")) return;
   if (!confirm("Enviar o relatório de " + (v.destino || "viagem") + " com " + v.itens.length + " lançamentos (R$ " + reais(v.total) + ") ao financeiro?\\nDepois de enviado, ele não pode mais ser alterado por aqui.")) return;

@@ -30,7 +30,8 @@ export const K = {
   arqParte: (id, i) => `arq:${id}:${i}`,
   historico: tel => `historico:${tel}`,
   relatorio: id => `relatorio:${id}`,
-  enviados: "enviados",                    // índice de todos os relatórios enviados (painel do administrador)
+  enviados: "enviados",
+  fila: "fila",                            // viajantes com fotos esperando a leitura (site)                    // índice de todos os relatórios enviados (painel do administrador)
   vistos: "vistos",
 };
 
@@ -158,7 +159,7 @@ export const base64 = bytes => {
 
 export function novaViagem(viajante, agora) {
   return { id: novoId(), destino: "", estado: "", motivo: "", quem: "", saida: "", retorno: "", adiantado: 0, descricao: "",
-    itens: [], proximo: 1, comprovantes: [], etapa: null, criado: agora, atualizado: agora };
+    itens: [], proximo: 1, comprovantes: [], pendentes: [], falhas: [], avisos: [], auto: {}, etapa: null, criado: agora, atualizado: agora };
 }
 
 // ---------- mensagens recebidas ----------
@@ -373,12 +374,39 @@ export function lancar(v, l, comprovanteId, obs) {
   const rep = v.itens.find(x => Math.abs(x.valor - l.valor) < 0.005 && ((l.doc && x.doc === l.doc) || (l.data && x.data === l.data && semAcento(x.favorecido) === semAcento(l.favorecido))));
   if (rep) return { repetido: rep, lido: l, avisos: [] };
   const it = { n: v.proximo++, data: l.data || "", doc: l.doc || "", cnpj: l.cnpj || "", favorecido: l.favorecido || "", despesa: l.despesa || "Outros", valor: l.valor, obs: obs || "", comprovante: comprovanteId };
+  if (l.cidade) { it.cidade = l.cidade; it.uf = l.uf || ""; }
   v.itens.push(it);
   const avisos = [];
   if (!it.data) avisos.push("sem_data");
   else if (foraDoPeriodo(v, it.data)) avisos.push("fora_periodo");
   return { item: it, avisos };
 }
+// Cabeçalho tirado das notas: saída e retorno pelas datas, destino pela cidade que mais aparece.
+// Só preenche o que está vazio ou que já tinha sido preenchido assim (v.auto); o que o viajante digita fica.
+export function preencherPelasNotas(v) {
+  v.auto ||= {};
+  const datas = v.itens.map(i => i.data).filter(Boolean).sort();
+  const pode = c => !v[c] || v.auto[c];
+  if (datas.length) {
+    if (pode("saida")) { v.saida = datas[0]; v.auto.saida = true; }
+    if (pode("retorno")) { v.retorno = datas[datas.length - 1]; v.auto.retorno = true; }
+  }
+  const cidades = new Map();
+  for (const i of v.itens) if (i.cidade) {
+    const k = semAcento(i.cidade) + "|" + i.uf;
+    const c = cidades.get(k) || { cidade: i.cidade, uf: i.uf, n: 0, primeira: i.data || "9" };
+    c.n++; if ((i.data || "9") < c.primeira) c.primeira = i.data;
+    cidades.set(k, c);
+  }
+  // empate: fica a que não aparece logo no começo da viagem (normalmente a cidade de onde ele saiu)
+  const melhor = [...cidades.values()].sort((a, b) => b.n - a.n || b.primeira.localeCompare(a.primeira))[0];
+  if (melhor && pode("destino") && (pode("estado") || v.estado === melhor.uf)) {
+    v.destino = melhor.cidade; v.auto.destino = true;
+    if (melhor.uf && UFS.includes(melhor.uf)) { v.estado = melhor.uf; v.auto.estado = true; }
+  }
+  return v;
+}
+
 export const foraDoPeriodo = (v, data) => !!(data && v.saida && v.retorno && (data < somaDias(v.saida, -2) || data > somaDias(v.retorno, 2)));
 
 // Texto do WhatsApp para um lançamento

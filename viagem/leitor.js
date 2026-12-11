@@ -25,8 +25,10 @@ const ESQUEMA = {
           favorecido: { type: "string" },
           despesa: { type: "string", enum: CATEGORIAS },
           valor: { type: "number" },
+          cidade: { type: "string" },
+          uf: { type: "string" },
         },
-        required: ["data", "documento", "cnpj", "chave_acesso", "favorecido", "despesa", "valor"],
+        required: ["data", "documento", "cnpj", "chave_acesso", "favorecido", "despesa", "valor", "cidade", "uf"],
         additionalProperties: false,
       },
     },
@@ -46,6 +48,7 @@ Para cada despesa do comprovante, devolva um lançamento com:
 - favorecido: quem recebeu o pagamento, pela razão social do emitente, sem "LTDA"/"S.A." no fim quando isso não fizer falta, em maiúsculas e minúsculas normais (ex.: "ARCOS DOURADOS COMERCIO DE ALIMENTOS SA" → "Arcos Dourados Comercio de Alimentos"; "AUTO POSTO AVENIDA GUARA" → "Auto Posto Avenida Guará"). Quando o comprovante é de um serviço conhecido pelo nome comercial (estacionamento, tag de pedágio), use o nome comercial e o tipo (ex.: "Aeropark Estacionamento", "ConectCar - Tag de Pedágio").
 - despesa: a categoria. Combustível → Abastecimento; restaurante, lanchonete, padaria, mercado com comida → Alimentação; hotel/pousada → Hospedagem; Uber/99/táxi/ônibus/metrô/aluguel de carro → Transporte; passagem aérea ou rodoviária → Passagem; papelaria/materiais → Material.
 - valor: o valor total efetivamente pago, em reais (número com ponto decimal, ex.: 258.26). Nunca some impostos aproximados (Lei 12.741) ao valor.
+- cidade e uf: a cidade e a sigla do estado do endereço de quem emitiu o comprovante, com acentos e maiúsculas normais (ex.: "CUIABA - MT" → cidade "Cuiabá", uf "MT"). Em extrato de tag de pedágio, a cidade da última passagem, se aparecer. Vazio se não aparecer.
 
 Regras:
 - Um comprovante normalmente é UM lançamento. Se a imagem tiver vários comprovantes diferentes (ex.: dois cupons lado a lado), devolva um lançamento para cada.
@@ -114,6 +117,8 @@ export function validar(dados) {
       favorecido: String(l.favorecido || "").trim().slice(0, 120),
       despesa: CATEGORIAS.includes(l.despesa) ? l.despesa : "Outros",
       valor,
+      cidade: String(l.cidade || "").trim().slice(0, 60),
+      uf: /^[A-Za-z]{2}$/.test(String(l.uf || "").trim()) ? String(l.uf).trim().toUpperCase() : "",
     });
   }
   return { lancamentos, problema: lancamentos.length ? "" : String(dados?.problema || "Não encontrei nenhuma despesa nesse comprovante.") };

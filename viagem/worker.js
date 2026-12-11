@@ -10,7 +10,7 @@
 import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
 import { receberMensagem, gerarPdf, lerArquivo, viajantes } from "./relatorio.js";
-import { atenderSite } from "./site.js";
+import { atenderSite, processarFila } from "./site.js";
 import { assinar } from "./cripto.js";
 import { lerComprovante } from "./leitor.js";
 import * as wa from "./whatsapp.js";
@@ -42,8 +42,14 @@ export class Relatorios extends DurableObject {
       baixar,
       link: async (tipo, id) => `${base}/${tipo}/${id}${tipo === "r" ? ".pdf" : ""}?t=${await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)}`,
       agora: () => Date.now(),
+      agendar: async ms => {
+        const quando = Date.now() + (ms || 0), atual = await this.ctx.storage.getAlarm();
+        if (!atual || atual > quando) await this.ctx.storage.setAlarm(quando);
+      },
     };
   }
+  // lê as fotos que o site enfileirou e faz os lançamentos
+  async alarm() { await processarFila(this.ctxRelatorio("")); }
   mensagem(msg, base) { return receberMensagem(this.ctxRelatorio(base), msg); }
   // site do viajante e painel do financeiro
   async fetch(req) {

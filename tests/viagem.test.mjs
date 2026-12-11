@@ -3,6 +3,7 @@ import { lerWebhook } from "../viagem/whatsapp.js";
 import { receberMensagem, gerarPdf, gerarPlanilha, lerData, categoria } from "../viagem/relatorio.js";
 import { linhasPlanilha, montarXls, limpar } from "../viagem/planilha.js";
 import { lerComprovante, validar } from "../viagem/leitor.js";
+import { preencherPelasNotas } from "../viagem/relatorio.js";
 import { montarPdf, infoJpeg, quebrarLinhas } from "../viagem/pdf.js";
 
 let failed = 0;
@@ -46,6 +47,12 @@ const xb = montarXls(lp);
 assert(xb.length % 512 === 0 && xb.length >= 512 * 10 && [0xd0, 0xcf, 0x11, 0xe0].every((b, i) => xb[i] === b), "xls is an OLE2 file");
 const ascii = new TextDecoder("utf-16le").decode(xb) + new TextDecoder("utf-16le").decode(xb.slice(1));
 assert(ascii.includes("Data de Competência") && ascii.includes("CNPJ/CPF Cliente/Fornecedor") && ascii.includes("Orientações") && ascii.includes("Workbook"), "xls has the template headers and both sheets");
+
+// ---- leitura: cidade da nota e cabeçalho automático ----
+const vl = validar({ lancamentos: [{ data: "2026-10-16", documento: "1", cnpj: "", chave_acesso: "", favorecido: "X", despesa: "Alimentação", valor: 5, cidade: " Cuiabá ", uf: "mt" }], problema: "" });
+assert(vl.lancamentos[0].cidade === "Cuiabá" && vl.lancamentos[0].uf === "MT", "reader keeps the receipt city and state");
+const va = preencherPelasNotas({ destino: "", estado: "", saida: "2026-10-14", retorno: "", itens: [{ data: "2026-10-16", cidade: "Cuiabá", uf: "MT" }, { data: "2026-10-18", cidade: "Cuiabá", uf: "MT" }, { data: "2026-10-15", cidade: "Guarulhos", uf: "SP" }] });
+assert(va.destino === "Cuiabá" && va.estado === "MT" && va.saida === "2026-10-14" && va.retorno === "2026-10-18", "header filled from receipts without touching typed fields");
 
 // ---- webhook da Green API ----
 const wh = (messageData, id = Math.random().toString(36), chat = "5565999990000@c.us") =>

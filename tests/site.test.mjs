@@ -1,5 +1,5 @@
 // Testes do site do relatório de viagem (viagem/site.js): link do viajante, envio e painel do administrador.
-import { atenderSite, linkViajante } from "../viagem/site.js";
+import { atenderSite, linkViajante, processarFila } from "../viagem/site.js";
 
 let failed = 0;
 const assert = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) failed++; };
@@ -12,12 +12,16 @@ const env = { VIAJANTES: JSON.stringify([ELIAS, ANA]), WEBHOOK_TOKEN: "segredo-d
 
 const dados = new Map();
 let agora = Date.UTC(2026, 9, 20, 15);
-const leituras = [];
+const leituras = [], proximas = [];
+let agendado = null;
 const ctx = {
+  agendar: async ms => { agendado = ms; },
   env,
   store: { get: async k => structuredClone(dados.get(k)), put: async (k, v) => void dados.set(k, structuredClone(v)), delete: async k => void dados.delete(k) },
   ia: { ler: async a => {
     leituras.push(a);
+    const p = proximas.shift();
+    if (p) return p();
     return { lancamentos: [{ data: "2026-10-16", doc: "92487", cnpj: "93209765054047", favorecido: "WMS Supermercados do Brasil Ltda", despesa: "Alimentação", valor: 25.98 }], problema: "" };
   } },
   agora: () => agora,
@@ -63,40 +67,100 @@ assert(j.viagem.destino === "Cuiabá" && j.viagem.adiantado === 500 && j.viagem.
 
 r = await req(V + "comprovante?obs=" + encodeURIComponent("Para dinâmica") + "&nome=nota.jpg", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } });
 j = await corpo(r);
-assert(r.status === 200 && j.lancados.length === 1 && j.lancados[0].n === 1 && j.viagem.itens[0].obs === "Para dinâmica" && j.viagem.total === 25.98, "photo upload is read and entered");
+assert(r.status === 202 && j.viagem.pendentes.length === 1 && j.viagem.itens.length === 0 && agendado === 0 && leituras.length === 0, "photo is received at once and queued for reading");
+r = await req(V + "enviar", { method: "POST" });
+assert(r.status === 400 && /Aguarde/.test((await corpo(r)).erro), "cannot send while photos are being read");
+assert(await processarFila(ctx) === 1, "background reading processes the queue");
+j = await corpo(await req(V + "estado"));
+assert(j.viagem.pendentes.length === 0 && j.viagem.itens.length === 1 && j.viagem.itens[0].n === 1 && j.viagem.itens[0].obs === "Para dinâmica" && j.viagem.total === 25.98, "entry created automatically after reading");
 assert(!("cnpj" in j.viagem.itens[0]), "traveler view does not carry the CNPJ");
 assert(leituras[0].arquivo.mime === "image/jpeg" && leituras[0].viagem.destino === "Cuiabá", "reader gets the photo and trip");
+assert(dados.get("fila").length === 0, "queue emptied");
+await req(V + "comprovante?nome=de-novo.jpg", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } });
+await processarFila(ctx);
+j = await corpo(await req(V + "estado"));
+assert(j.viagem.itens.length === 1 && /repetida/.test(j.viagem.avisos[0]) && /nº 1/.test(j.viagem.avisos[0]), "same receipt twice is flagged as repeated: " + j.viagem.avisos);
+j = await corpo(await req(V + "avisos/lidos", { method: "POST" }));
+assert(j.viagem.avisos.length === 0, "warnings dismissed");
+
+// foto ilegível → fica em "não consegui ler", com tentar de novo
+proximas.push(() => ({ lancamentos: [], problema: "A foto está tremida." }));
+j = await corpo(await req(V + "comprovante?nome=tremida.jpg", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } }));
+const tremida = j.recebido;
+await processarFila(ctx);
+j = await corpo(await req(V + "estado"));
+assert(j.viagem.falhas.length === 1 && j.viagem.falhas[0].problema === "A foto está tremida." && j.viagem.itens.length === 1, "unreadable photo is listed with the reason");
+assert((await req(V + "comprovante/" + tremida)).status === 200, "traveler can see the unreadable photo");
+r = await req(V + "enviar", { method: "POST" });
+assert(r.status === 400 && /não pôde ser lida/.test((await corpo(r)).erro), "cannot send with unread photos");
+proximas.push(() => { throw new Error("sobrecarga"); });
+j = await corpo(await req(V + "falha/" + tremida + "/tentar", { method: "POST" }));
+assert(j.viagem.falhas.length === 0 && j.viagem.pendentes.length === 1, "retry puts it back in the queue");
+await processarFila(ctx);
+j = await corpo(await req(V + "estado"));
+assert(j.viagem.pendentes.length === 1 && agendado === 30e3, "API error keeps it queued and schedules a retry");
+assert(await processarFila(ctx) === 0, "waits before retrying");
+agora += 61e3;
+proximas.push(() => ({ lancamentos: [{ data: "2026-10-15", doc: "143135", cnpj: "48539282000126", favorecido: "Auto Posto Avenida Guará", despesa: "Abastecimento", valor: 258.26 }], problema: "" }));
+await processarFila(ctx);
+j = await corpo(await req(V + "estado"));
+assert(j.viagem.pendentes.length === 0 && j.viagem.itens.length === 2 && j.viagem.itens[0].favorecido === "Auto Posto Avenida Guará", "retry reads and enters it");
+await req(V + "item/" + j.viagem.itens[0].n, { method: "DELETE" });
+proximas.push(() => ({ lancamentos: [], problema: "Não é comprovante." }));
 j = await corpo(await req(V + "comprovante", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } }));
-assert(j.lancados.length === 0 && j.repetidos[0] === 1 && j.viagem.itens.length === 1, "same receipt twice is flagged as repeated");
+const lixo = j.recebido;
+await processarFila(ctx);
+j = await corpo(await req(V + "falha/" + lixo, { method: "DELETE" }));
+assert(j.viagem.falhas.length === 0 && !dados.has("arq:" + lixo) && (await req(V + "comprovante/" + lixo)).status === 404, "discarded photo is deleted");
 r = await req(V + "comprovante", { method: "POST", body: new Uint8Array([1, 2]), headers: { "Content-Type": "text/html" } });
 assert(r.status === 400, "other file types refused");
+j = await corpo(await req(V + "estado"));
 const foto = j.viagem.itens[0].comprovante;
 r = await req(V + "comprovante/" + foto);
 assert(r.status === 200 && r.headers.get("Content-Type") === "image/jpeg", "traveler sees own receipt photo");
 assert((await req("/api/v/" + tAna + "/comprovante/" + foto)).status === 404, "another traveler cannot see it");
 
+// cabeçalho tirado das notas (viajante que não preencheu nada)
+const VA = "/api/v/" + tAna + "/";
+const nota = (data, cidade, uf, valor) => () => ({ lancamentos: [{ data, doc: String(valor * 100), cnpj: "", favorecido: "Loja " + valor, despesa: "Alimentação", valor, cidade, uf }], problema: "" });
+proximas.push(nota("2026-10-15", "Guarulhos", "SP", 10), nota("2026-10-16", "Cuiabá", "MT", 11), nota("2026-10-17", "Cuiabá", "MT", 12), nota("2026-10-19", "Guarulhos", "SP", 13));
+for (let k = 0; k < 4; k++) await req(VA + "comprovante", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } });
+await processarFila(ctx);
+j = (await corpo(await req(VA + "estado"))).viagem;
+assert(j.itens.length === 4 && j.destino === "Cuiabá" && j.estado === "MT" && j.saida === "2026-10-15" && j.retorno === "2026-10-19" && j.auto.join() === "saida,retorno,destino,estado",
+  "destination and dates come from the receipts: " + JSON.stringify([j.destino, j.estado, j.saida, j.retorno, j.auto]));
+await req(VA + "cabecalho", { method: "PUT", json: { destino: "Várzea Grande" } });
+proximas.push(nota("2026-10-18", "Rondonópolis", "MT", 14), nota("2026-10-18", "Rondonópolis", "MT", 15), nota("2026-10-18", "Rondonópolis", "MT", 16));
+for (let k = 0; k < 3; k++) await req(VA + "comprovante", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } });
+await processarFila(ctx);
+j = (await corpo(await req(VA + "estado"))).viagem;
+assert(j.itens.length === 7 && j.destino === "Várzea Grande" && j.estado === "MT", "a typed destination is not replaced");
+await req(VA + "descartar", { method: "POST" });
+
 j = await corpo(await req(V + "lancar", { method: "POST", json: { data: "2026-10-19", valor: "56,08", despesa: "Pedágio", doc: "QOX2H61", favorecido: "ConectCar - Tag de Pedágio" } }));
-assert(j.lancados[0].n === 2 && j.viagem.total === 82.06, "manual entry");
+const nm = j.lancados[0].n;
+assert(nm === 3 && j.viagem.total === 82.06, "manual entry");
 r = await req(V + "lancar", { method: "POST", json: { valor: "abc", despesa: "Pedágio" } });
 assert(r.status === 400, "manual entry needs value and category");
 
-j = await corpo(await req(V + "item/2", { method: "PATCH", json: { valor: "56,10", data: "2026-10-18", favorecido: "ConectCar" } }));
-const i2 = j.viagem.itens.find(i => i.n === 2);
+j = await corpo(await req(V + "item/" + nm, { method: "PATCH", json: { valor: "56,10", data: "2026-10-18", favorecido: "ConectCar" } }));
+const i2 = j.viagem.itens.find(i => i.n === nm);
 assert(i2.valor === 56.1 && i2.data === "2026-10-18" && i2.favorecido === "ConectCar", "edit entry");
-r = await req(V + "item/2", { method: "PATCH", json: { despesa: "Foguete" } });
+r = await req(V + "item/" + nm, { method: "PATCH", json: { despesa: "Foguete" } });
 assert(r.status === 400, "invalid category refused");
-j = await corpo(await req(V + "item/2", { method: "PATCH", json: { data: "2026-12-25" } }));
-assert(j.viagem.itens.find(i => i.n === 2).foraDoPeriodo === false, "no period check until return date is set");
+j = await corpo(await req(V + "item/" + nm, { method: "PATCH", json: { data: "2026-12-25" } }));
+assert(j.viagem.itens.find(i => i.n === nm).foraDoPeriodo === false && j.viagem.retorno === "2026-12-25" && j.viagem.auto.includes("retorno") && !j.viagem.auto.includes("saida"),
+  "empty return date follows the receipts, typed departure stays: " + JSON.stringify([j.viagem.saida, j.viagem.retorno, j.viagem.auto]));
 
 r = await req(V + "previa.pdf");
 const pdf = new TextDecoder("latin1").decode(await corpo(r));
 assert(r.status === 200 && r.headers.get("Content-Type") === "application/pdf" && pdf.startsWith("%PDF") && /\/Count 2\b/.test(pdf), "preview PDF with the photo page");
 
 r = await req(V + "enviar", { method: "POST" });
-assert(r.status === 400 && /quem, retorno/.test((await corpo(r)).erro), "cannot send with incomplete header");
+assert(r.status === 400 && /: quem\.$/.test((await corpo(r)).erro), "cannot send with incomplete header");
 j = await corpo(await req(V + "cabecalho", { method: "PUT", json: { quem: "Pr. Elias Torres Rosa e Esposa", retorno: "2026-10-19", descricao: "Viagem para Cuiabá." } }));
-assert(j.viagem.itens.find(i => i.n === 2).foraDoPeriodo === true, "date far outside the trip is flagged");
-await req(V + "item/2", { method: "PATCH", json: { data: "2026-10-19" } });
+assert(j.viagem.itens.find(i => i.n === nm).foraDoPeriodo === true, "date far outside the trip is flagged");
+await req(V + "item/" + nm, { method: "PATCH", json: { data: "2026-10-19" } });
 j = await corpo(await req(V + "enviar", { method: "POST" }));
 const relId = j.relId;
 assert(j.ok && /^[a-f0-9]{16}$/.test(relId) && !dados.has("viagem:5565999990000"), "report sent and trip cleared");
@@ -127,12 +191,12 @@ j = await corpo(await req("/api/admin/relatorio/" + relId, { cookie: ck }));
 assert(j.relatorio.itens.length === 2 && j.relatorio.itens[0].cnpj === "93209765054047" && j.relatorio.centroCustoPadrao === "Missões" && j.relatorio.categoriaPadrao === "VIAGENS E ESTADIAS DE DIRETORES"
   && /^DESPESA COM .*RELATÓRIO DE VIAGEM PR ELIAS TORRES VIAGEM A CUIABÁ$/.test(j.relatorio.itens[0].descricao), "admin report detail has CNPJ, category and description: " + JSON.stringify(j.relatorio.itens[0]));
 
-r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { 2: { cnpj: "16.577.631/0002-98" } } } });
+r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { [nm]: { cnpj: "16.577.631/0002-98" } } } });
 assert(r.status === 400, "invalid CNPJ refused in admin");
-r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { 2: { cnpj: "16.577.631/0002-99" } } }, headers: { "X-Relatorio": "" } });
+r = await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { itens: { [nm]: { cnpj: "16.577.631/0002-99" } } }, headers: { "X-Relatorio": "" } });
 assert(r.status === 403, "admin changes need the site header (CSRF)");
-j = await corpo(await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { centroCusto: "Missões Centro Oeste", categoria: "VIAGENS E ESTADIAS DE SUPERVISORES", dataPagamento: "2026-11-30", itens: { 2: { cnpj: "16.577.631/0002-99", categoria: "Pedágios" } } } }));
-assert(j.relatorio.itens.find(i => i.n === 2).cnpj === "16577631000299" && j.relatorio.itens.find(i => i.n === 2).categoria === "Pedágios" && j.relatorio.centroCusto === "Missões Centro Oeste"
+j = await corpo(await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { centroCusto: "Missões Centro Oeste", categoria: "VIAGENS E ESTADIAS DE SUPERVISORES", dataPagamento: "2026-11-30", itens: { [nm]: { cnpj: "16.577.631/0002-99", categoria: "Pedágios" } } } }));
+assert(j.relatorio.itens.find(i => i.n === nm).cnpj === "16577631000299" && j.relatorio.itens.find(i => i.n === nm).categoria === "Pedágios" && j.relatorio.centroCusto === "Missões Centro Oeste"
   && j.relatorio.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && j.relatorio.itens.find(i => i.n === 1).categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && j.relatorio.dataPagamento === "2026-11-30", "admin fixes CNPJ, category, cost center and payment date");
 assert((await req("/api/admin/relatorio/" + relId, { method: "PATCH", cookie: ck, json: { dataPagamento: "30/11" } })).status === 400, "bad payment date refused");
 j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));

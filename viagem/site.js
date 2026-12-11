@@ -13,6 +13,7 @@ import { assinar, iguais } from "./cripto.js";
 import {
   K, viajantes, novaViagem, lancar, corrigir, salvarArquivo, apagarArquivo, lerArquivo, novoId, base64, dadosPdf,
   pdfDe, gerarPdf, gerarPlanilha, guardarRelatorio, registrarEnviado, nomeArquivo, UFS, ORDEM, semAcento, foraDoPeriodo, MAX_ARQUIVO, totais, ordenarItens,
+  preencherPelasNotas,
 } from "./relatorio.js";
 import { CATEGORIAS } from "./leitor.js";
 import { linhasPlanilha, categoriaPadrao, CATEGORIAS_FIN, CENTRO_CUSTO } from "./planilha.js";
@@ -66,7 +67,69 @@ function vistaViagem(v) {
     })),
     total: totais(v).subtotal,
     falta: ORDEM.filter(c => !v[c]),
+    auto: Object.keys(v.auto || {}).filter(k => v.auto[k]),
+    pendentes: (v.pendentes || []).map(p => ({ id: p.id, nome: p.nome || "", enviado: p.enviado })),
+    falhas: (v.falhas || []).map(f => ({ id: f.id, nome: f.nome || "", problema: f.problema })),
+    avisos: v.avisos || [],
   };
+}
+
+// ---------- leitura das fotos em segundo plano ----------
+// A foto é guardada e entra na fila na hora; o Durable Object lê (alarme) e lança sozinho, mesmo que o
+// viajante feche o site. Entre a leitura e o lançamento a viagem é lida de novo, porque o viajante pode
+// ter mexido nela enquanto o Claude lia.
+const TENTATIVAS = 3;
+async function enfileirar(ctx, chave) {
+  const fila = (await ctx.store.get(K.fila)) || [];
+  if (!fila.includes(chave)) { fila.push(chave); await ctx.store.put(K.fila, fila); }
+  await ctx.agendar?.(0);
+}
+
+export async function processarFila(ctx, limite = 25) {
+  const { store } = ctx;
+  const hoje = agoraBrasilia(ctx.agora()).data;
+  let lidos = 0, tentarDepois = false;
+  for (const chave of [...((await store.get(K.fila)) || [])]) {
+    while (lidos < limite) {
+      const v0 = await store.get(K.viagem(chave));
+      const p = (v0?.pendentes || []).find(x => !x.espera || x.espera <= ctx.agora());
+      if (!p) { if ((v0?.pendentes || []).length) tentarDepois = true; break; }
+      lidos++;
+      const a = await lerArquivo(store, p.id);
+      let lido = null, falha = "";
+      if (!a) falha = "A foto se perdeu no envio. Mande de novo.";
+      else {
+        try { lido = await ctx.ia.ler({ arquivo: { mime: a.mime, base64: base64(a.bytes) }, texto: "", viagem: v0, hoje }); }
+        catch (e) { console.error("leitura:", e.message); falha = "erro"; }
+      }
+      const v = await store.get(K.viagem(chave));
+      const pos = (v?.pendentes || []).findIndex(x => x.id === p.id);
+      if (pos < 0) { if (!v || !v.comprovantes.some(c => c.id === p.id)) await apagarArquivo(store, p.id); continue; }  // descartada enquanto lia
+      const pend = v.pendentes[pos];
+      if (falha === "erro") {
+        pend.tentativas = (pend.tentativas || 0) + 1;
+        if (pend.tentativas < TENTATIVAS) { pend.espera = ctx.agora() + 60e3 * pend.tentativas; tentarDepois = true; }
+        else { v.pendentes.splice(pos, 1); v.falhas.push({ id: p.id, nome: p.nome, problema: "Não consegui ler esta foto agora. Toque em Tentar de novo ou lance à mão." }); }
+      } else {
+        v.pendentes.splice(pos, 1);
+        if (falha || !lido.lancamentos.length) v.falhas.push({ id: p.id, nome: p.nome, problema: falha || lido.problema || "Não encontrei nenhuma despesa nesta foto." });
+        else {
+          const res = lido.lancamentos.map(l => lancar(v, l, p.id, p.obs));
+          if (res.some(x => x.item)) { v.comprovantes.push({ id: p.id, mime: a.mime }); preencherPelasNotas(v); }
+          else { v.avisos.push(`A foto ${p.nome || ""} parece repetida (já está no nº ${res.map(x => x.repetido.n).join(", ")}). Não lancei de novo.`.replace(/\s+/g, " ")); await apagarArquivo(store, p.id); }
+        }
+      }
+      v.atualizado = ctx.agora();
+      await store.put(K.viagem(chave), v);
+    }
+    if (lidos >= limite) { tentarDepois = true; break; }
+  }
+  // tira da fila quem não tem mais nada para ler
+  const fila = (await store.get(K.fila)) || [], resta = [];
+  for (const chave of fila) if (((await store.get(K.viagem(chave)))?.pendentes || []).length) resta.push(chave);
+  await store.put(K.fila, resta);
+  if (tentarDepois || resta.length) await ctx.agendar?.(lidos >= limite ? 0 : 30e3);
+  return lidos;
 }
 
 async function rotaViajante(ctx, req, token, resto) {
@@ -76,6 +139,7 @@ async function rotaViajante(ctx, req, token, resto) {
   const { store } = ctx;
   const hoje = agoraBrasilia(ctx.agora()).data;
   let v = await store.get(K.viagem(chave));
+  if (v) { v.pendentes ||= []; v.falhas ||= []; v.avisos ||= []; }
   const salvar = async () => { v.atualizado = ctx.agora(); await store.put(K.viagem(chave), v); };
   const garantir = () => { if (!v) v = novaViagem(vj, ctx.agora()); };
   const m = req.method;
@@ -90,7 +154,7 @@ async function rotaViajante(ctx, req, token, resto) {
     });
   }
   if (m === "GET" && (r = resto.match(/^comprovante\/([a-f0-9]{16})$/))) {
-    const dono = v?.comprovantes.some(c => c.id === r[1]);
+    const dono = [...(v?.comprovantes || []), ...(v?.pendentes || []), ...(v?.falhas || [])].some(c => c.id === r[1]);
     if (!dono) return erro("Não encontrado.", 404);
     const a = await lerArquivo(store, r[1]);
     return a ? arquivo(a.bytes, a.mime, a.nome || "comprovante") : erro("Não encontrado.", 404);
@@ -126,6 +190,7 @@ async function rotaViajante(ctx, req, token, resto) {
       v[k] = d;
     }
     if (v.saida && v.retorno && v.retorno < v.saida) return erro("O retorno não pode ser antes da saída.");
+    if (v.auto) for (const k of ["destino", "estado", "saida", "retorno"]) if (k in c) v.auto[k] = false;
     if ("adiantado" in c) { const a = String(c.adiantado ?? "").trim(); v.adiantado = a === "" || a === "0" ? 0 : (lerValor(a) ?? v.adiantado); }
     if ("descricao" in c) v.descricao = String(c.descricao ?? "").slice(0, 3000);
     await salvar();
@@ -142,16 +207,27 @@ async function rotaViajante(ctx, req, token, resto) {
     const obs = (url.searchParams.get("obs") || "").trim().slice(0, 200);
     const nome = (url.searchParams.get("nome") || "").slice(0, 100);
     garantir();
-    let lido;
-    try { lido = await ctx.ia.ler({ arquivo: { mime, base64: base64(bytes) }, texto: "", viagem: v, hoje }); }
-    catch (e) { console.error("leitura:", e.message); return erro("Não consegui ler o comprovante agora. Tente de novo daqui a pouco.", 502); }
-    if (!lido.lancamentos.length) return json({ lancados: [], repetidos: [], problema: lido.problema || "Não encontrei nenhuma despesa nesse comprovante.", viagem: vistaViagem(v) });
     const id = novoId();
     await salvarArquivo(store, id, bytes, mime, nome);
-    const res = lido.lancamentos.map(l => lancar(v, l, id, obs));
-    if (res.some(x => x.item)) v.comprovantes.push({ id, mime }); else await apagarArquivo(store, id);
+    v.pendentes.push({ id, mime, obs, nome, enviado: ctx.agora() });
     await salvar();
-    return json({ lancados: res.filter(x => x.item).map(x => ({ n: x.item.n, avisos: x.avisos })), repetidos: res.filter(x => x.repetido).map(x => x.repetido.n), problema: "", viagem: vistaViagem(v) });
+    await enfileirar(ctx, chave);
+    return json({ recebido: id, viagem: vistaViagem(v) }, 202);
+  }
+
+  if ((r = resto.match(/^falha\/([a-f0-9]{16})(\/tentar)?$/))) {
+    const i = (v?.falhas || []).findIndex(f => f.id === r[1]);
+    if (i < 0) return erro("Não encontrado.", 404);
+    const [f] = v.falhas.splice(i, 1);
+    if (m === "POST" && r[2]) { v.pendentes.push({ id: f.id, nome: f.nome, obs: "", enviado: ctx.agora() }); await salvar(); await enfileirar(ctx, chave); }
+    else if (m === "DELETE" && !r[2]) { await apagarArquivo(store, f.id); await salvar(); }
+    else return erro("Não encontrado.", 404);
+    return json({ viagem: vistaViagem(v) });
+  }
+
+  if (m === "POST" && resto === "avisos/lidos") {
+    if (v) { v.avisos = []; await salvar(); }
+    return json({ viagem: vistaViagem(v) });
   }
 
   if (m === "POST" && resto === "lancar") {
@@ -162,6 +238,7 @@ async function rotaViajante(ctx, req, token, resto) {
     if (val && c.despesa && CATEGORIAS.includes(c.despesa)) {
       const x = lancar(v, { data: /^\d{4}-\d{2}-\d{2}$/.test(c.data || "") ? c.data : "", doc: String(c.doc || "").slice(0, 40), cnpj: "",
         favorecido: String(c.favorecido || "").trim().slice(0, 120), despesa: c.despesa, valor: val }, null, String(c.obs || "").slice(0, 200));
+      preencherPelasNotas(v);
       await salvar();
       return json({ lancados: x.item ? [{ n: x.item.n, avisos: x.avisos }] : [], repetidos: x.repetido ? [x.repetido.n] : [], viagem: vistaViagem(v) });
     }
@@ -172,7 +249,7 @@ async function rotaViajante(ctx, req, token, resto) {
     if (!v) return erro("Não há relatório em andamento.", 404);
     const i = v.itens.findIndex(x => x.n === Number(r[1]));
     if (i < 0) return erro("Lançamento não encontrado.", 404);
-    if (m === "DELETE") { v.itens.splice(i, 1); await salvar(); return json({ viagem: vistaViagem(v) }); }
+    if (m === "DELETE") { v.itens.splice(i, 1); preencherPelasNotas(v); await salvar(); return json({ viagem: vistaViagem(v) }); }
     if (m === "PATCH") {
       const c = await req.json().catch(() => ({}));
       for (const [campo, val] of Object.entries(c)) {
@@ -182,12 +259,15 @@ async function rotaViajante(ctx, req, token, resto) {
         const e = corrigir(v.itens[i], campo, txt, v, hoje);
         if (e) return erro(e.replace(/_/g, "").replace(/Ex(emplo)?\.?:.*$/, "").trim());
       }
+      preencherPelasNotas(v);
       await salvar();
       return json({ viagem: vistaViagem(v) });
     }
   }
 
   if (m === "POST" && resto === "enviar") {
+    if (v?.pendentes?.length) return erro(`Aguarde: ainda estou lendo ${v.pendentes.length === 1 ? "1 foto" : v.pendentes.length + " fotos"}.`);
+    if (v?.falhas?.length) return erro(`${v.falhas.length === 1 ? "Uma foto não pôde ser lida" : v.falhas.length + " fotos não puderam ser lidas"}: tente de novo, lance à mão ou descarte antes de enviar.`);
     if (!v || !v.itens.length) return erro("O relatório ainda não tem lançamentos.");
     const falta = ORDEM.filter(c => !v[c]);
     if (falta.length) return erro("Preencha o cabeçalho: " + falta.map(f => ({ destino: "destino", estado: "estado", motivo: "motivo", quem: "quem", saida: "saída", retorno: "retorno" })[f]).join(", ") + ".");
@@ -199,7 +279,7 @@ async function rotaViajante(ctx, req, token, resto) {
   }
 
   if (m === "POST" && resto === "descartar") {
-    if (v) { for (const c of v.comprovantes) await apagarArquivo(store, c.id); await store.delete(K.viagem(chave)); }
+    if (v) { for (const c of [...v.comprovantes, ...(v.pendentes || []), ...(v.falhas || [])]) await apagarArquivo(store, c.id); await store.delete(K.viagem(chave)); }
     return json({ ok: true });
   }
   return erro("Não encontrado.", 404);

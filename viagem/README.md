@@ -11,7 +11,8 @@ O WhatsApp continua como opção: quem preferir manda as fotos para o número do
 **Página do viajante** (`/v/<código>`, um link fixo por pessoa, sem senha):
 
 1. **Dados da viagem**: destino (`Cuiabá MT` já separa cidade e estado), motivo, quem viajou, saída, retorno e valor adiantado. Salva sozinho.
-2. **Notas e recibos**: botão de foto (várias de uma vez) ou PDF; a foto é reduzida no próprio celular antes de subir. Campo opcional de observação (ex.: _para dinâmica com pastores_).
+2. **Notas e recibos**: botão de foto (várias de uma vez) ou PDF; a foto é reduzida no próprio celular antes de subir. Campo opcional de observação (ex.: _para dinâmica com pastores_). **A foto sobe na hora e a leitura acontece no servidor**: o lançamento aparece sozinho, mesmo que o pastor feche o site. Se a API falhar, tenta de novo em 1 e 2 minutos; se a foto não for comprovante ou estiver ilegível, ela fica na lista com o motivo e os botões *Tentar de novo*, *Lançar à mão* e *Descartar*. Não dá para enviar o relatório com foto ainda sendo lida ou sem leitura.
+   - **Destino, estado, saída e retorno saem das notas** quando o pastor não os preencheu: as datas da primeira e da última nota, e a cidade que mais aparece nas notas (no empate, a que não aparece logo no começo, que costuma ser a cidade de onde ele saiu). O que ele digitar não é trocado.
 3. **Lançamentos**: cada nota lida vira um cartão editável (data, nº doc., favorecido, despesa, valor, obs), com *Ver foto* e *Apagar*, avisos de data fora do período e o total. *+ Lançar sem foto* para pedágio, táxi etc.
 4. **Resultados da viagem**: o texto do relatório.
 5. **Ver prévia (PDF)** e **Enviar relatório**. Depois do envio, o PDF fica na lista *Relatórios enviados*.
@@ -94,7 +95,7 @@ Financeiro ── /admin, /api/admin/… (senha) ────┘               �
 | Arquivo | Papel |
 |---|---|
 | `worker.js` | Rotas HTTP, links assinados e Durable Object |
-| `site.js` | Site: página do viajante, painel do financeiro e suas APIs (login, cookie, limites) |
+| `site.js` | Site: página do viajante, painel do financeiro e suas APIs (login, cookie, limites) e a fila de leitura das fotos (alarme do Durable Object) |
 | `paginas.js` | HTML, CSS e JavaScript das duas páginas |
 | `cripto.js` | Assinaturas HMAC e comparação em tempo constante |
 | `relatorio.js` | Conversa, lançamentos, correções, fechamento e histórico |
