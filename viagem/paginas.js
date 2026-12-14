@@ -188,6 +188,15 @@ export const PAGINA_ADMIN = cabecalhoHtml("Painel do financeiro – Relatórios 
       <p class="dica" style="margin-top:0">Cada pastor tem um link pessoal para enviar os relatórios: toque em <strong>Copiar link</strong> e mande para ele pelo WhatsApp. Se um link vazar, use <strong>Novo link</strong> (o antigo para de funcionar).</p>
       <div id="viajantes"></div>
       <details id="novoViajante" style="margin-top:12px"><summary>+ Cadastrar pastor</summary><div id="formViajante" style="margin-top:10px"></div></details>
+      <details id="importarCpfs" style="margin-top:12px"><summary>Importar CPFs (colar lista)</summary>
+        <div style="margin-top:10px">
+          <p class="dica" style="margin-top:0">Cole uma linha por pastor, com o nome completo e o CPF (ex.: <code>João Nunes Santana; 000.000.000-00</code>). Cada linha é ligada ao pastor cujo nome cadastrado está contido nela. O CPF não fica guardado, só a conferência dele.</p>
+          <textarea id="textoCpfs" rows="8" autocomplete="off" spellcheck="false"></textarea>
+          <label class="linha-flex" style="margin:8px 0;color:inherit"><input type="checkbox" id="nomesCpfs" checked style="width:auto"> Atualizar também o nome completo (assinatura e vistos)</label>
+          <button class="principal" type="button" id="botaoImportar">Importar</button>
+          <div id="resultadoImportar"></div>
+        </div>
+      </details>
     </section>
   </div>
 </main>
@@ -613,6 +622,20 @@ async function acaoViajante(v, acao) {
     dados.viajantes = r.viajantes; dados.config = await api("/api/admin/config"); desenharViajantes(); desenharConfig();
   } catch (e) { mostrarFalha(e.message); }
 }
+async function importarCpfs() {
+  const caixa = $("resultadoImportar"), botao = $("botaoImportar");
+  botao.disabled = true; caixa.replaceChildren(el("p", { class: "dica" }, "Importando…"));
+  try {
+    const r = await api("/api/admin/viajantes/importar", { method: "POST", json: { texto: $("textoCpfs").value, nomes: $("nomesCpfs").checked } });
+    $("textoCpfs").value = "";
+    dados.viajantes = r.viajantes; desenharViajantes();
+    caixa.replaceChildren(
+      el("div", { class: "ok" }, r.atualizados.length + " pastor(es) atualizado(s)" + (r.atualizados.length ? ": " + r.atualizados.join(", ") : "") + "."),
+      r.fora.length ? el("p", { class: "dica" }, "Não ligados a nenhum pastor do quadro (cadastre antes, se forem viajar): " + r.fora.join(", ") + ".") : "",
+      r.ignoradas.length ? el("p", { class: "dica" }, "Linhas sem CPF válido: " + r.ignoradas.length + ".") : "");
+  } catch (e) { caixa.replaceChildren(el("div", { class: "erro" }, e.message)); }
+  botao.disabled = false;
+}
 function desenharViajantes() {
   $("formViajante").replaceChildren(formViajante());
   if (!dados.viajantes.length) { $("viajantes").replaceChildren(el("p", { class: "dica" }, "Nenhum pastor cadastrado ainda.")); $("novoViajante").open = true; return; }
@@ -690,6 +713,7 @@ document.addEventListener("DOMContentLoaded", () => {
     catch (err) { mostrarFalha(err.message); }
   });
   $("sair").addEventListener("click", async () => { await api("/api/admin/sair", { method: "POST" }).catch(() => {}); location.reload(); });
+  $("botaoImportar").addEventListener("click", importarCpfs);
   $("verImportados").addEventListener("change", desenharLista);
   $("todos").addEventListener("change", e => { for (const c of document.querySelectorAll(".sel")) c.checked = e.target.checked; atualizarSel(); });
   $("baixarSel").addEventListener("click", () => {

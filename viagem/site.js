@@ -405,6 +405,17 @@ async function rotaAdmin(ctx, req, resto) {
     return json(await vistaConfig(ctx, req));
   }
 
+  // ---- importar CPFs (e nomes completos) de uma lista colada: "Nome completo; CPF" por linha ----
+  if (m === "POST" && resto === "viajantes/importar") {
+    const c = await req.json().catch(() => ({}));
+    const lista = (await store.get(K.viajantesPainel)) || [];
+    const res = await importarCpfs(ctx, lista, String(c.texto || ""), !!c.nomes);
+    if (typeof res === "string") return erro(res);
+    await store.put(K.viajantesPainel, lista);
+    ctx.env.VIAJANTES_PAINEL = lista;
+    return json({ ...res, viajantes: await listaViajantes(ctx) });
+  }
+
   // ---- viajantes cadastrados no painel ----
   if ((m === "POST" && resto === "viajante") || ((r = resto.match(/^viajante\/([a-f0-9]{16})(\/novo-link)?$/)) && ["PUT", "DELETE", "POST"].includes(m))) {
     const lista = (await store.get(K.viajantesPainel)) || [];
@@ -483,6 +494,49 @@ async function rotaAdmin(ctx, req, resto) {
     return a ? arquivo(a.bytes, a.mime, a.nome || "comprovante") : erro("Não encontrado.", 404);
   }
   return erro("Não encontrado.", 404);
+}
+
+const TITULO_RE = /^(pr|pra|pastor|pastora|miss|ev|bp|diac|presb)\.?$/;
+const LIGA = new Set(["de", "da", "do", "das", "dos", "e"]);
+const palavras = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z]+/).filter(w => w && !TITULO_RE.test(w));
+const nomeProprio = s => String(s).trim().toLowerCase().split(/\s+/).map((w, i) => i && LIGA.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+
+// Cada linha: nome e CPF (o nome é o texto antes do CPF). Liga ao pastor cujo nome cadastrado
+// (sem o título) está todo contido no nome da linha. Só atualiza quando a ligação é única.
+async function importarCpfs(ctx, lista, texto, nomes) {
+  const linhas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 300);
+  if (!linhas.length) return "Cole a lista: uma linha por pastor, com o nome completo e o CPF.";
+  const achados = new Map(), ignoradas = [], fora = [];
+  for (const l of linhas) {
+    const m = l.match(/(\d{3})\s*\.*\s*(\d{3})\s*\.*\s*(\d{3})\s*-?\s*(\d{2})(?!\d)/);
+    if (!m || !cpfValido(m.slice(1).join(""))) { ignoradas.push(l.slice(0, 80)); continue; }
+    // nome: o primeiro trecho antes de ";", tab ou "|". Linha sem separador (copiada do PDF) não troca o nome.
+    const prefixo = l.slice(0, m.index), separado = /[;\t|]/.test(prefixo);
+    const cpf = m.slice(1).join(""), nome = (separado ? prefixo.split(/[;\t|]/)[0] : prefixo).replace(/^[\s\d.,-]+/, "").replace(/[\s,-]+$/, "").trim();
+    const ws = new Set(palavras(nome));
+    const alvos = lista.filter(v => { const p = palavras(v.nome); return p.length && p.every(w => ws.has(w)); });
+    if (alvos.length !== 1) { fora.push(nome || cpf.slice(-2)); continue; }
+    const v = alvos[0], antes = achados.get(v.id);
+    if (antes && antes.cpf !== cpf) { fora.push(nome + " (CPF diferente em duas linhas)"); achados.delete(v.id); continue; }
+    achados.set(v.id, { v, cpf, nome, separado });
+  }
+  const usados = new Map();
+  for (const { v, cpf } of achados.values()) { if (usados.has(cpf) && usados.get(cpf) !== v.id) return "O mesmo CPF aparece para dois pastores na lista."; usados.set(cpf, v.id); }
+  const atualizados = [];
+  for (const { v, cpf, nome, separado } of achados.values()) {
+    const assinatura = await assinaturaCpf(ctx.env, cpf);
+    if (viajantes(ctx.env).some(o => o.id !== v.id && o.cpf_assinatura === assinatura)) { fora.push(v.nome + " (CPF já está em outro pastor)"); continue; }
+    v.cpf_assinatura = assinatura; v.cpf_fim = cpf.slice(-2);
+    const antigo = v.nome;
+    if (nomes && separado && nome && palavras(nome).length > palavras(antigo).length && palavras(nome).length <= 8) {
+      const titulo = (antigo.match(/^(Pra?\.|Pastora?|Miss\.|Ev\.|Bp\.)\s+/) || ["Pr. "])[0];
+      v.nome = titulo + nomeProprio(nome);
+      if (v.quem === antigo) v.quem = v.nome;
+      for (const o of lista) if (o.visto_nome === antigo) o.visto_nome = v.nome;
+    }
+    atualizados.push(v.nome);
+  }
+  return { atualizados, fora, ignoradas };
 }
 
 // Grupo do viajante → categoria do plano de contas (e pasta no Google Drive)

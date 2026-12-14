@@ -62,7 +62,9 @@ Já vem preenchido:
 
 **O pastor entra no site com o CPF dele** (é a senha). Por isso, cada um precisa ter o CPF cadastrado; enquanto não tiver, o painel mostra o aviso vermelho "Sem CPF".
 
-Para cada pastor:
+**Jeito rápido (todos de uma vez):** no fim do cartão, abra **Importar CPFs (colar lista)**, cole uma linha por pastor no formato `Nome completo; CPF` e clique em **Importar**. Com a opção *Atualizar também o nome completo* marcada, o nome da assinatura e o dos vistos passam a ser o nome completo. Quem não estiver no quadro aparece listado e não é cadastrado.
+
+**Um por um:**
 1. Clique em **Editar**.
 2. Preencha o **CPF** (os números estão no cadastro da Secretaria de Missões). Confira também o nome completo (como deve sair na assinatura), o cargo e os vistos. Se quiser, coloque o WhatsApp.
 3. Clique em **Salvar**. O painel passa a mostrar "Entra com o CPF (final 25)".

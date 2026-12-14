@@ -346,6 +346,42 @@ assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", c
   assert((await entrar(CPF2)).status === 401, "removed pastor cannot enter");
 }
 
+// ---- importar CPFs de uma lista colada ----
+{
+  const { quadroAtual } = await import("../viagem/quadro.js");
+  const dv = b => { const s = [...b].reduce((t, d, i) => t + Number(d) * (b.length + 1 - i), 0) % 11; return s < 2 ? 0 : 11 - s; };
+  const gerar = n => { const b = String(100000000 + n * 7919).slice(0, 9); const d1 = dv(b); return b + d1 + dv(b + d1); };
+  const fmt = c => c.slice(0, 3) + "." + c.slice(3, 6) + "." + c.slice(6, 9) + "-" + c.slice(9);
+  const antes = dados.get("viajantes:painel");
+  const q = quadroAtual(); dados.set("viajantes:painel", q); ctx.env.VIAJANTES_PAINEL = q;
+  const C = Array.from({ length: 12 }, (_, i) => gerar(i + 1));
+  const texto = [
+    "João Nunes Santana; " + fmt(C[0]),
+    "ELIAS TORRES ROSA DIRETOR REGIONAL MM SÃO PAULO DIRETOR SUL / SUDESTE / CENTRO OESTE " + fmt(C[1]) + " 30/11/2026",
+    "Hudson Bezerra Fernandes\t" + fmt(C[2]).replace(".", "..").replace(/\.(\d{3})-/, "..$1-"),
+    "SILVANO DA SILVA VIEIRA; " + C[3],
+    "Francisco José Pinheiro Oliveira; " + fmt(C[4]),
+    "Francisco José Pinheiro Oliveira; " + fmt(C[4]),
+    "Osmarina Martins de Sena; " + fmt(C[5]),
+    "Linha sem CPF nenhum",
+    "João Carlos de Souza; 123.456.789-00",
+  ].join("\n");
+  r = await req("/api/admin/viajantes/importar", { method: "POST", cookie: ck, json: { texto, nomes: true } });
+  j = await r.json();
+  assert(r.status === 200 && j.atualizados.length === 5, "5 pastors updated from the list: " + (j.atualizados || []).join(", "));
+  assert(j.fora.some(f => /Osmarina/i.test(f)) && j.ignoradas.length === 2, "people outside the roster and lines without a valid CPF are reported");
+  const nunes = j.viajantes.find(v => /Nunes/.test(v.nome)), sup = j.viajantes.find(v => v.nome === "Pr. Janderson Souza");
+  assert(nunes.nome === "Pr. João Nunes Santana" && nunes.cpf === C[0].slice(-2), "full name and CPF set: " + nunes.nome);
+  assert(sup.visto_nome === "Pr. João Nunes Santana" && j.viajantes.find(v => /Silvano/.test(v.nome)).nome === "Pr. Silvano da Silva Vieira", "approvals follow the director's new name; title case keeps connectors");
+  assert(j.viajantes.find(v => /Elias/.test(v.nome)).nome === "Pr. Elias Torres Rosa", "raw payroll line sets the CPF without a bad name");
+  assert(!JSON.stringify(dados.get("viajantes:painel")).includes(C[0]), "imported CPFs are not stored");
+  assert((await corpo(await req("/api/entrar", { method: "POST", json: { cpf: fmt(C[2]) }, headers: { "CF-Connecting-IP": "9.9.9.9" } }))).nome === "Pr. Hudson Bezerra Fernandes", "CPF written with a double dot still works");
+  r = await req("/api/admin/viajantes/importar", { method: "POST", cookie: ck, json: { texto: "Pr. Silvano; " + fmt(C[0]) } });
+  assert(r.status === 200 && (await r.json()).fora.length === 1, "a CPF already used by another pastor is refused");
+  assert((await req("/api/admin/viajantes/importar", { method: "POST", cookie: "x=1", json: { texto } })).status === 401, "import needs the admin session");
+  dados.set("viajantes:painel", antes); ctx.env.VIAJANTES_PAINEL = antes || [];
+}
+
 // sessões: cookie adulterado, expirado e sair
 const [exp, sig] = ck.split("=")[1].split(".");
 assert((await req("/api/admin/relatorios", { cookie: "painel=" + (Number(exp) + 9e9) + "." + sig })).status === 401, "tampered cookie refused");
