@@ -285,6 +285,33 @@ await req("/api/admin/viajante/" + marcos.id, { method: "DELETE", cookie: ck });
 assert((await req("/api/" + m3.link.slice(1) + "/estado")).status === 404, "removed pastor's link stops working");
 assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", cookie: ck })).status === 404, "unknown pastor 404");
 
+// ---- quadro atual de diretores e supervisores ----
+{
+  const { iniciarQuadro, quadroAtual } = await import("../viagem/quadro.js");
+  const q = quadroAtual();
+  assert(q.length === 10 && q.filter(p => /^Diretor/.test(p.cargo)).length === 3, "roster: 3 directors and 7 supervisors");
+  const oeste = q.find(p => p.nome === "Pr. José Roberto Dirane"), nunes = q.find(p => p.nome === "Pr. João Nunes");
+  assert(oeste.visto_nome === "Pr. Elias Torres Rosa" && oeste.financeiro.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && oeste.diretoria === "Sul, Sudeste e Centro-Oeste", "supervisor approved by his director");
+  assert(nunes.financeiro.categoria === "VIAGENS ESTADIAS DO DIRETOR INTERNACIONAL" && nunes.visto_cargo === "Diretor Nacional de Missões", "international director category");
+  const m = new Map(), st = { get: async k => m.get(k), put: async (k, v) => void m.set(k, v) };
+  assert(await iniciarQuadro(st) === true && m.get("viajantes:painel").length === 10, "roster loaded on first start");
+  m.set("viajantes:painel", []);
+  assert(await iniciarQuadro(st) === false && m.get("viajantes:painel").length === 0, "roster never reloaded over the panel");
+  // no painel: agrupados por diretoria, diretor primeiro
+  const antes = dados.get("viajantes:painel");
+  dados.set("viajantes:painel", q); ctx.env.VIAJANTES_PAINEL = q;
+  j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
+  const nomes = j.viajantes.map(v => v.nome);
+  assert(nomes[0] === "Pr. João Nunes" && nomes[1] === "Pr. Janderson Souza" && nomes.indexOf("Pr. Helionildo Moura") === 6 && nomes.at(-1) === "Pra. Ana", "panel lists by directorate: " + nomes.join(", "));
+  assert(j.viajantes[0].grupo === "Diretor Internacional" && j.viajantes[2].grupo === "Diretores" && j.viajantes[3].grupo === "Supervisores" && j.grupos.includes("Diretor Internacional"), "groups shown");
+  j = await corpo(await req("/api/admin/viajante/" + oeste.id, { method: "PUT", cookie: ck, json: { telefone: "67 99335-5453" } }));
+  const o2 = j.viajantes.find(v => v.id === oeste.id);
+  assert(o2.telefone === "5567993355453" && o2.diretoria === "Sul, Sudeste e Centro-Oeste" && o2.grupo === "Supervisores", "adding WhatsApp keeps directorate and group");
+  r = await req("/api/admin/viajante/" + oeste.id, { method: "PUT", cookie: ck, json: { diretoria: "Marte" } });
+  assert(r.status === 400, "unknown directorate refused");
+  dados.set("viajantes:painel", antes); ctx.env.VIAJANTES_PAINEL = antes || [];
+}
+
 // sessões: cookie adulterado, expirado e sair
 const [exp, sig] = ck.split("=")[1].split(".");
 assert((await req("/api/admin/relatorios", { cookie: "painel=" + (Number(exp) + 9e9) + "." + sig })).status === 401, "tampered cookie refused");

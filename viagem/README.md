@@ -138,6 +138,10 @@ Financeiro ── /admin, /api/admin/… (senha) ────┘               �
 
 ## Configurar (uma vez)
 
+> Guia completo, passo a passo e sem termos técnicos: [PASSO-A-PASSO.md](PASSO-A-PASSO.md).
+>
+> O quadro atual de diretores e supervisores (`quadro.js`) é cadastrado sozinho no painel na primeira vez que o site abre; depois, as mudanças são feitas pelo painel.
+
 **Caminho curto:** no GitHub crie só o segredo `VIAGEM_ADMIN_SENHA` (os do Cloudflare já existem) e rode a publicação (passo 4). Depois, no painel `/admin`, o cartão **Primeiros passos** pede o resto:
 
 1. **Chave do Claude**: cole a chave (passo 1). O painel testa antes de salvar e nunca mostra a chave de volta, só os 4 últimos caracteres.

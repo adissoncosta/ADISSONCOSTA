@@ -545,15 +545,15 @@ function desenharConfig() {
 }
 
 // ---------- pastores ----------
-const GRUPOS = ["Diretores", "Supervisores", "Missionários"];
 function formViajante(v) {
   v = v || {};
   const campo = (rotulo, nome, attrs) => { const i = el("input", Object.assign({ value: v[nome] || "" }, attrs || {})); campos[nome] = i; return el("div", { class: (attrs && attrs.inteira) ? "inteira" : "" }, el("label", {}, rotulo), i); };
   const campos = {};
-  const grupo = el("select", {}, ...GRUPOS.map(g => el("option", { value: g, selected: g === (v.grupo || "Supervisores") }, g)));
+  const grupo = el("select", {}, ...(dados.grupos || ["Diretores", "Supervisores"]).map(g => el("option", { value: g, selected: g === (v.grupo || "Supervisores") }, g)));
+  const diretoria = el("select", {}, el("option", { value: "" }, "—"), ...(dados.diretorias || []).map(d => el("option", { value: d, selected: d === v.diretoria }, d)));
   const msg = el("div");
   const salvar = async () => {
-    const json = { grupo: grupo.value }; for (const k in campos) json[k] = campos[k].value;
+    const json = { grupo: grupo.value, diretoria: diretoria.value }; for (const k in campos) json[k] = campos[k].value;
     try {
       const r = await api("/api/admin/viajante" + (v.id ? "/" + v.id : ""), { method: v.id ? "PUT" : "POST", json });
       dados.viajantes = r.viajantes; dados.config = await api("/api/admin/config");
@@ -564,6 +564,7 @@ function formViajante(v) {
     el("div", { class: "grade" },
       campo("Nome (como sai na assinatura)", "nome", { placeholder: "Pr. Elias Torres Rosa", inteira: true }),
       el("div", {}, el("label", {}, "Grupo (categoria e pasta no Drive)"), grupo),
+      el("div", {}, el("label", {}, "Diretoria"), diretoria),
       campo("Cargo", "cargo", { placeholder: "Diretor de Missões Sul, Sudeste e Centro Oeste" }),
       campo("Quem viaja (sugestão)", "quem", { placeholder: "Pr. Elias Torres Rosa e Esposa" }),
       campo("WhatsApp (opcional)", "telefone", { placeholder: "65 99999-0000", inputMode: "tel" }),
@@ -583,10 +584,14 @@ async function acaoViajante(v, acao) {
 function desenharViajantes() {
   $("formViajante").replaceChildren(formViajante());
   if (!dados.viajantes.length) { $("viajantes").replaceChildren(el("p", { class: "dica" }, "Nenhum pastor cadastrado ainda.")); $("novoViajante").open = true; return; }
-  $("viajantes").replaceChildren(...dados.viajantes.map(v => {
+  let atual = null;
+  $("viajantes").replaceChildren(...dados.viajantes.flatMap(v => {
+    const titulo = v.diretoria !== atual ? el("h3", { style: "margin:16px 0 0;font-size:15px" }, v.diretoria ? "Diretoria " + v.diretoria : "Outros") : null;
+    atual = v.diretoria;
     const url = location.origin + v.link;
     const edicao = el("div", { class: "escondido", style: "margin-top:10px" });
-    return el("div", { style: "padding:10px 0;border-bottom:1px solid var(--linha)" },
+    const supervisor = v.diretoria && !/Diretor/.test(v.grupo);
+    const cartao = el("div", { style: "padding:10px 0;border-bottom:1px solid var(--linha)" + (supervisor ? ";padding-left:18px" : "") },
       el("div", { class: "linha-flex", style: "justify-content:space-between" },
         el("div", {}, el("strong", {}, v.nome), " ", el("span", { class: "selo" }, v.grupo), el("div", { class: "link" }, url)),
         el("div", { class: "acoes" },
@@ -594,7 +599,9 @@ function desenharViajantes() {
           v.origem === "painel" ? el("button", { type: "button", onclick: () => { edicao.classList.toggle("escondido"); if (!edicao.firstChild) edicao.append(formViajante(v)); } }, "Editar") : null,
           v.origem === "painel" ? el("button", { type: "button", onclick: () => acaoViajante(v, "link") }, "Novo link") : null,
           v.origem === "painel" ? el("button", { class: "perigo", type: "button", onclick: () => acaoViajante(v, "apagar") }, "Remover") : el("span", { class: "dica" }, "(segredo do GitHub)"))),
+      v.origem === "painel" && !v.telefone ? el("div", { class: "dica" }, "WhatsApp não cadastrado (opcional: toque em Editar)") : null,
       edicao);
+    return titulo ? [titulo, cartao] : [cartao];
   }));
 }
 

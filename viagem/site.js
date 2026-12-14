@@ -19,6 +19,7 @@ import { CATEGORIAS } from "./leitor.js";
 import { arquivarComprovante, concluirConexao, desconectar, driveConfigurado, situacaoDrive, urlConectar } from "./drive.js";
 import { linhasPlanilha, categoriaPadrao, CATEGORIAS_FIN, CENTRO_CUSTO } from "./planilha.js";
 import { agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
+import { GRUPOS, DIRETORIAS } from "./quadro.js";
 import { PAGINA_VIAJANTE, PAGINA_ADMIN, JS_VIAJANTE, JS_ADMIN, CSS } from "./paginas.js";
 
 const COOKIE = "painel";
@@ -408,7 +409,7 @@ async function rotaAdmin(ctx, req, resto) {
   if (m === "POST" && resto === "google/desconectar") { await desconectar(ctx); return json({ drive: await situacaoDrive(ctx) }); }
   if (m === "GET" && resto === "relatorios") {
     const lista = ((await store.get(K.enviados)) || []).slice().reverse();
-    return json({ relatorios: lista, viajantes: await listaViajantes(ctx), categorias: CATEGORIAS, drive: await situacaoDrive(ctx), config: await vistaConfig(ctx, req) });
+    return json({ relatorios: lista, viajantes: await listaViajantes(ctx), categorias: CATEGORIAS, grupos: Object.keys(GRUPOS), diretorias: DIRETORIAS, drive: await situacaoDrive(ctx), config: await vistaConfig(ctx, req) });
   }
   if ((r = resto.match(/^relatorio\/([a-f0-9]{16})$/))) {
     const rel = await store.get(K.relatorio(r[1]));
@@ -455,17 +456,19 @@ async function rotaAdmin(ctx, req, resto) {
 }
 
 // Grupo do viajante → categoria do plano de contas (e pasta no Google Drive)
-const GRUPOS = { Diretores: "VIAGENS E ESTADIAS DE DIRETORES", Supervisores: "VIAGENS E ESTADIAS DE SUPERVISORES", "Missionários": "VIAGENS E ESTADIAS DE MISSIONÁRIOS" };
-const grupoDoViajante = vj => Object.keys(GRUPOS).find(g => GRUPOS[g] === vj.financeiro?.categoria)
-  || (/MISSION/.test(categoriaPadrao({ financeiro: vj.financeiro || {}, assinatura: { cargo: vj.cargo || "" } })) ? "Missionários"
-    : /DIRETOR/.test(categoriaPadrao({ financeiro: vj.financeiro || {}, assinatura: { cargo: vj.cargo || "" } })) ? "Diretores" : "Supervisores");
+const grupoDoViajante = vj => {
+  const cat = categoriaPadrao({ financeiro: vj.financeiro || {}, assinatura: { cargo: vj.cargo || "" } });
+  return Object.keys(GRUPOS).find(g => GRUPOS[g] === cat) || (/DIRETOR/.test(cat) ? "Diretores" : "Supervisores");
+};
 
 function lerViajante(c, antes) {
   const t = (k, n = 120) => String(c[k] ?? antes[k] ?? "").trim().slice(0, n);
   const nome = t("nome");
   if (nome.length < 3) return "Escreva o nome do pastor, como deve sair na assinatura (ex.: Pr. Elias Torres Rosa).";
   const grupo = String(c.grupo || grupoDoViajante(antes) || "");
-  if (!GRUPOS[grupo]) return "Escolha Diretores, Supervisores ou Missionários.";
+  if (!GRUPOS[grupo]) return "Escolha o grupo: " + Object.keys(GRUPOS).join(", ") + ".";
+  const diretoria = String(c.diretoria ?? antes.diretoria ?? "");
+  if (diretoria && !DIRETORIAS.includes(diretoria)) return "Diretoria inválida.";
   let telefones = antes.telefones || [];
   if ("telefone" in c) {
     const tx = String(c.telefone || "").trim();
@@ -473,7 +476,7 @@ function lerViajante(c, antes) {
     else { const tel = lerTelefone(tx); if (!tel) return "Telefone inválido. Use DDD + número, ex.: 65 99999-0000."; telefones = [tel]; }
   }
   return { id: antes.id, versao_link: antes.versao_link || 1, nome, cargo: t("cargo"), quem: t("quem", 200), visto_nome: t("visto_nome"), visto_cargo: t("visto_cargo"),
-    telefones, financeiro: { ...(antes.financeiro || {}), categoria: GRUPOS[grupo] } };
+    diretoria, telefones, financeiro: { ...(antes.financeiro || {}), categoria: GRUPOS[grupo] } };
 }
 
 async function listaViajantes(ctx) {
@@ -481,9 +484,11 @@ async function listaViajantes(ctx) {
   for (const vj of viajantes(ctx.env)) vjs.push({
     nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj), origem: vj.painel ? "painel" : "github",
     ...(vj.painel ? { id: vj.id, cargo: vj.cargo || "", quem: vj.quem || "", visto_nome: vj.visto_nome || "", visto_cargo: vj.visto_cargo || "", telefone: vj.telefones[0] || "" } : {}),
-    grupo: grupoDoViajante(vj),
+    grupo: grupoDoViajante(vj), diretoria: vj.diretoria || "",
   });
-  return vjs;
+  // por diretoria (diretor primeiro); quem não tem diretoria fica no fim
+  const ordem = v => (v.diretoria ? DIRETORIAS.indexOf(v.diretoria) : 99) * 10 + (/Diretor/.test(v.grupo) ? 0 : 1);
+  return vjs.map((v, i) => [v, i]).sort((a, b) => ordem(a[0]) - ordem(b[0]) || a[1] - b[1]).map(([v]) => v);
 }
 
 // O que o painel mostra da configuração (nunca o valor das chaves)
