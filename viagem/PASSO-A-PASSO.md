@@ -133,9 +133,10 @@ Faça com a **conta Google onde os arquivos devem ficar**.
 3. Em alguns segundos os lançamentos aparecem sozinhos; destino e datas são preenchidos pelas notas. Se alguma nota não puder ser lida, o site pede para preencher à mão.
 4. Clique em **Enviar relatório**.
 5. No painel, o relatório aparece em **Relatórios enviados**: baixe o **Excel** (para importar no sistema financeiro) e o **PDF**.
-6. Se ligou o Drive, confira a pasta no Google Drive.
+6. Entre com o CPF do Pr. Joel ou do Pr. Sergio: o relatório aparece em **Relatórios para aprovar**. Abra o PDF e clique em **Aprovar**; no painel ele passa a mostrar **Aprovado**.
+7. Se ligou o Drive, confira a pasta no Google Drive.
 
-Depois do teste, apague o relatório de teste do seu sistema financeiro (se importou) e marque-o como **importado** no painel.
+Depois do teste, no painel, abra o relatório em **Detalhes** e clique em **Excluir relatório**: ele some do painel, da página do pastor e da lista de aprovação. Se o Drive estiver ligado, apague também a cópia que foi para lá; se importou no sistema financeiro, apague lá também.
 
 ---
 
@@ -145,4 +146,4 @@ Depois do teste, apague o relatório de teste do seu sistema financeiro (se impo
 - **Um pastor não consegue entrar:** confira no painel se o CPF dele está cadastrado ("Entra com o CPF, final …") e se os 2 últimos dígitos batem. Se errou muitas vezes, espere 15 minutos. Ou mande o link pessoal dele (*Copiar link*).
 - **Mudou o quadro (novo supervisor ou diretor):** no painel, *+ Cadastrar pastor* para quem entrou e *Remover* para quem saiu. Para trocar só o nome ou o cargo, *Editar*.
 - **Uma nota saiu com dado errado:** o pastor corrige no próprio site antes de enviar; depois de enviado, você ajusta CNPJ, categoria e centro de custo em *Detalhes*, no painel.
-- **Custo:** o Cloudflare e o Google Drive são gratuitos nesse volume; só a leitura das notas pelo Claude é paga, por nota lida.
+- **Custo:** o Cloudflare e o Google Drive são gratuitos nesse volume; só a leitura das notas pelo Claude é paga, por nota lida (com o Claude Haiku 5.5, bem menos de 1 centavo por nota).

@@ -488,6 +488,16 @@ async function rotaAdmin(ctx, req, resto) {
     const rel = await store.get(K.relatorio(r[1]));
     if (!rel) return erro("Relatório não encontrado.", 404);
     if (m === "GET") return json({ relatorio: vistaAdmin(rel) });
+    // excluir (ex.: relatório de teste): sai do painel, da lista do aprovador e da página do pastor
+    if (m === "DELETE") {
+      await store.put(K.enviados, ((await store.get(K.enviados)) || []).filter(e => e.relId !== rel.relId));
+      if (rel.tel) {
+        const hist = (await store.get(K.historico(rel.tel))) || [];
+        await store.put(K.historico(rel.tel), hist.filter(h => h.relId !== rel.relId));
+      }
+      await store.delete(K.relatorio(rel.relId));
+      return json({ ok: true });
+    }
     if (m === "PATCH") {
       const c = await req.json().catch(() => ({}));
       if ("centroCusto" in c) rel.centroCusto = String(c.centroCusto || "").trim().slice(0, 80);

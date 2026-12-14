@@ -738,7 +738,8 @@ async function abrir(id) {
       el("button", { class: "principal", type: "button", onclick: salvarDetalhe }, "Salvar ajustes"),
       el("a", { class: "botao", href: "/api/admin/planilha.xls?ids=" + r.relId }, "Baixar Excel"),
       el("a", { class: "botao", href: "/api/admin/r/" + r.relId + ".pdf" }, "PDF"),
-      el("button", { type: "button", onclick: () => marcar(r.relId, !idx.importado) }, idx.importado ? "Desmarcar importado" : "Marcar como importado")),
+      el("button", { type: "button", onclick: () => marcar(r.relId, !idx.importado) }, idx.importado ? "Desmarcar importado" : "Marcar como importado"),
+      el("button", { class: "perigo", type: "button", onclick: () => excluirRelatorio(r) }, "Excluir relatório")),
     el("div", { id: "msgDetalhe" }));
   caixa.classList.remove("escondido");
   caixa.scrollIntoView({ behavior: "smooth" });
@@ -755,6 +756,14 @@ async function salvarDetalhe() {
   } catch (e) { $("msgDetalhe").replaceChildren(el("div", { class: "erro" }, e.message)); }
 }
 
+async function excluirRelatorio(r) {
+  if (!confirm("Excluir o relatório " + (r.destino || "") + " de " + (r.nome || r.quem) + "? Ele some do painel, da página do pastor e da lista de aprovação. Não dá para desfazer. (Se o Google Drive estiver ligado, apague a cópia lá também.)")) return;
+  try {
+    await api("/api/admin/relatorio/" + r.relId, { method: "DELETE" });
+    $("detalhe").classList.add("escondido"); aberto = null;
+    dados = await api("/api/admin/relatorios"); desenharLista();
+  } catch (e) { alert(e.message); }
+}
 async function marcar(id, importado) {
   try { await api("/api/admin/relatorio/" + id + "/importado", { method: "POST", json: { importado } }); dados = await api("/api/admin/relatorios"); desenharLista(); if (aberto?.relId === id) abrir(id); }
   catch (e) { mostrarFalha(e.message); }

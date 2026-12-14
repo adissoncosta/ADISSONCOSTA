@@ -434,6 +434,17 @@ assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", c
   assert(pdfTxt.includes(hx("VISTOS: APROVADO PELO SITE")) && pdfTxt.includes(hx("Pr. Joel Moreira dos Santos")) && pdfTxt.includes(hx("DATA: 20/10/2026")), "approved PDF carries the approval in VISTOS");
   j = await corpo(await req("/api/admin/viajante/" + joelPainel.id, { method: "PUT", cookie: ck, json: { aprovador: false } }));
   assert((await req(J + "aprovacoes")).status === 404, "removing the role closes the list");
+  // excluir um relatório (ex.: o de teste)
+  r = await req("/api/admin/relatorio/" + relId, { method: "DELETE", cookie: ck, headers: { "X-Relatorio": "" } });
+  assert(r.status === 403, "deleting a report needs the site header");
+  assert((await req("/api/admin/relatorio/" + relId, { method: "DELETE" })).status === 401, "deleting a report needs the admin login");
+  r = await req("/api/admin/relatorio/" + relId, { method: "DELETE", cookie: ck });
+  assert(r.status === 200, "admin deletes a report");
+  j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
+  assert(!j.relatorios.some(x => x.relId === relId), "deleted report leaves the panel");
+  j = await corpo(await req(V + "estado"));
+  assert(!j.enviados.some(x => x.relId === relId), "deleted report leaves the pastor's page");
+  assert((await req("/api/admin/relatorio/" + relId, { cookie: ck })).status === 404, "deleted report is gone");
   await req("/api/admin/viajante/" + joelPainel.id, { method: "DELETE", cookie: ck });
 }
 
