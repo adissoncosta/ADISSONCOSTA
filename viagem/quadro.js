@@ -45,9 +45,39 @@ export function quadroAtual(gerarId = novoId) {
   return lista;
 }
 
+// Inclusões feitas depois que o quadro já estava no painel (uma vez cada; não duplica quem já existe pelo nome)
+const INCLUSOES = [
+  { versao: 2, diretoria: "", nome: "Pr. Joel Moreira dos Santos", cargo: "Diretor Nacional de Missões", grupo: "Diretores", visto: {}, aprovador: true },
+  { versao: 2, diretoria: "Norte e Nordeste", nome: "Pra. Osmarina Martins de Sena", cargo: "Supervisora de Missões – Amazonas", grupo: "Supervisores", visto: { visto_nome: DIR["Norte e Nordeste"].nome, visto_cargo: DIR["Norte e Nordeste"].cargo } },
+  { versao: 2, diretoria: "Sul, Sudeste e Centro-Oeste", nome: "Pr. Sergio Costa da Silva", cargo: "Supervisor de Missões – Esteio", grupo: "Supervisores", visto: { visto_nome: DIR["Sul, Sudeste e Centro-Oeste"].nome, visto_cargo: DIR["Sul, Sudeste e Centro-Oeste"].cargo }, aprovador: true },
+];
+const palavras = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/^(pr|pra|pastor|pastora)\.?\s+/, "").split(/\s+/).filter(w => w.length > 2);
+// "Pr. Sergio Costa" e "Pr. Sergio Costa da Silva" são a mesma pessoa
+const mesmaPessoa = (a, b) => { const x = palavras(a), y = palavras(b); const [m, M] = x.length <= y.length ? [x, y] : [y, x]; return m.length > 0 && m.every(w => M.includes(w)); };
+
+export async function atualizarQuadro(store, gerarId = novoId) {
+  const feita = (await store.get("quadro:versao")) || 1;
+  const novas = INCLUSOES.filter(i => i.versao > feita);
+  if (!novas.length) return 0;
+  const lista = (await store.get(K.viajantesPainel)) || [];
+  let n = 0;
+  for (const i of novas) {
+    const ja = lista.find(v => mesmaPessoa(v.nome, i.nome));
+    if (ja) { if (i.aprovador && !ja.aprovador) { ja.aprovador = true; n++; } continue; }
+    lista.push({ id: gerarId(), versao_link: 1, nome: i.nome, cargo: i.cargo, quem: i.nome, diretoria: i.diretoria, telefones: [],
+      ...i.visto, financeiro: { categoria: GRUPOS[i.grupo] }, ...(i.aprovador ? { aprovador: true } : {}) });
+    n++;
+  }
+  await store.put(K.viajantesPainel, lista);
+  await store.put("quadro:versao", Math.max(...INCLUSOES.map(i => i.versao)));
+  return n;
+}
+
 // Cadastra o quadro só se o painel nunca teve pastores (não mexe em quem já foi cadastrado ou removido)
 export async function iniciarQuadro(store) {
   if ((await store.get(K.viajantesPainel)) !== undefined) return false;
   await store.put(K.viajantesPainel, quadroAtual());
+  await store.put("quadro:versao", 1);
   return true;
 }

@@ -10,7 +10,7 @@
 import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
 import { receberMensagem, gerarPdf, lerArquivo, K } from "./relatorio.js";
-import { iniciarQuadro } from "./quadro.js";
+import { iniciarQuadro, atualizarQuadro } from "./quadro.js";
 import { atenderSite, processarFila } from "./site.js";
 import { processarDrive } from "./drive.js";
 import { assinar } from "./cripto.js";
@@ -30,7 +30,7 @@ export class Relatorios extends DurableObject {
   // Os segredos do Cloudflare têm prioridade; os viajantes das duas origens são somados.
   async ctxRelatorio(base) {
     // primeira vez: cadastra o quadro atual de diretores e supervisores no painel
-    if (!this.quadroOk) { await iniciarQuadro(this.ctx.storage); this.quadroOk = true; }
+    if (!this.quadroOk) { await iniciarQuadro(this.ctx.storage); await atualizarQuadro(this.ctx.storage); this.quadroOk = true; }
     const painel = (await this.ctx.storage.get(K.config)) || {};
     const base_ = Object.fromEntries(Object.entries(this.env).filter(([, v]) => v !== undefined && v !== ""));
     const env = { ...painel, ...base_, VIAJANTES_PAINEL: (await this.ctx.storage.get(K.viajantesPainel)) || [] };

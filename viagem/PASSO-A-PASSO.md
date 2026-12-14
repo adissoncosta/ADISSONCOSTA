@@ -83,9 +83,11 @@ Outras ações:
 
 > **Cuidado:** como o CPF aparece em notas fiscais e cadastros, quem souber o CPF de um pastor consegue entrar no relatório dele. Os relatórios passam sempre pela sua conferência no painel antes de ir para o sistema financeiro. Depois de 10 CPFs errados, o site bloqueia aquele aparelho por 15 minutos.
 
-## Parte 4b — Aprovação dos relatórios (Pr. Joel)
+## Parte 4b — Aprovação dos relatórios (Pr. Joel e Pr. Sergio)
 
 Quem tem a opção **Aprova relatórios** marcada vê, no site, os relatórios enviados por **todos** os pastores e dá a aprovação.
+
+O **Pr. Joel Moreira dos Santos** e o **Pr. Sergio Costa da Silva** já vêm cadastrados como aprovadores. A **Pra. Osmarina Martins de Sena** vem cadastrada como supervisora (Amazonas). Falta só colocar o CPF deles (Parte 4, **Importar CPFs**). Para incluir outro aprovador:
 
 1. No painel, cartão **Pastores**, clique em **+ Cadastrar pastor** (ou em **Editar**, se ele já estiver cadastrado).
 2. Preencha: nome **Pr. Joel Moreira dos Santos**, cargo (ex.: *Diretor Nacional de Missões*, como deve sair nos vistos), grupo **Diretores** e o **CPF** dele.

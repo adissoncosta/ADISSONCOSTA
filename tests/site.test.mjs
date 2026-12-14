@@ -297,6 +297,23 @@ assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", c
   assert(await iniciarQuadro(st) === true && m.get("viajantes:painel").length === 10, "roster loaded on first start");
   m.set("viajantes:painel", []);
   assert(await iniciarQuadro(st) === false && m.get("viajantes:painel").length === 0, "roster never reloaded over the panel");
+  {
+    const { atualizarQuadro } = await import("../viagem/quadro.js");
+    const m2 = new Map(), s2 = { get: async k => m2.get(k), put: async (k, v) => void m2.set(k, v) };
+    const base = quadroAtual(); base.push({ id: "x", nome: "Pr. Sergio Costa", cargo: "Supervisor" });
+    m2.set("viajantes:painel", base);
+    assert(await atualizarQuadro(s2) === 3, "adds Joel and Osmarina, marks Sergio approver");
+    const l = m2.get("viajantes:painel");
+    assert(l.length === 13 && l.filter(v => /Sergio/.test(v.nome)).length === 1, "existing Sergio not duplicated");
+    assert(l.find(v => v.id === "x").aprovador === true && l.find(v => /Joel/.test(v.nome)).aprovador === true, "Sergio and Joel approve");
+    const osm = l.find(v => /Osmarina/.test(v.nome));
+    assert(osm.visto_nome === "Pr. Helionildo Moura" && osm.financeiro.categoria === "VIAGENS E ESTADIAS DE SUPERVISORES" && !osm.aprovador, "Osmarina supervisor in Norte e Nordeste");
+    l.splice(l.indexOf(osm), 1);
+    assert(await atualizarQuadro(s2) === 0 && m2.get("viajantes:painel").length === 12, "runs once: a removed person is not re-added");
+    const m3 = new Map(), s3 = { get: async k => m3.get(k), put: async (k, v) => void m3.set(k, v) };
+    await iniciarQuadro(s3); await atualizarQuadro(s3);
+    assert(m3.get("viajantes:painel").length === 13, "fresh install gets 13 people");
+  }
   // no painel: agrupados por diretoria, diretor primeiro
   const antes = dados.get("viajantes:painel");
   dados.set("viajantes:painel", q); ctx.env.VIAJANTES_PAINEL = q;
