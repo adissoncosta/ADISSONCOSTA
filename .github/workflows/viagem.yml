@@ -101,12 +101,13 @@ jobs:
         env:
           URL: ${{ steps.deploy.outputs.deployment-url }}
         run: |
-          curl -fsS "$URL/" | tee /tmp/r.json; echo
+          curl -fsS "$URL/status" | tee /tmp/r.json; echo
           {
             echo "### Relatório de viagem publicado"
             echo "Endereço: \`$URL\`"
             echo
-            echo "- Painel do financeiro: \`$URL/admin\` (senha = VIAGEM_ADMIN_SENHA). Lá estão os links dos viajantes."
+            echo "- Pastores: \`$URL\` (entram com o CPF, cadastrado no painel)"
+            echo "- Painel do financeiro: \`$URL/admin\` (senha = VIAGEM_ADMIN_SENHA)"
             echo "- Google Drive (opcional): URI de redirecionamento autorizado no Google Cloud = \`$URL/api/admin/google/retorno\`"
             echo "- Webhook da Green API (opcional): \`$URL/whatsapp\` (token do webhook = VIAGEM_WEBHOOK_TOKEN)"
           } >> "$GITHUB_STEP_SUMMARY"

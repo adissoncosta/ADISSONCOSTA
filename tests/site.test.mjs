@@ -312,6 +312,40 @@ assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", c
   dados.set("viajantes:painel", antes); ctx.env.VIAJANTES_PAINEL = antes || [];
 }
 
+// ---- entrada do pastor pelo CPF ----
+{
+  const CPF = "529.982.247-25", CPF2 = "111.444.777-35";
+  const entrar = (cpf, ip = "1.1.1.1", headers = {}) => req("/api/entrar", { method: "POST", json: { cpf }, headers: { "CF-Connecting-IP": ip, ...headers } });
+  r = await req("/");
+  assert(r.status === 200 && (await r.text()).includes("Digite o seu CPF") && (await req("/entrar.js")).status === 200, "home page asks for the CPF");
+  j = await corpo(await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "Pr. Silvano", grupo: "Supervisores", cpf: "123.456.789-00" } }));
+  assert(j.erro && /CPF inválido/.test(j.erro), "invalid CPF refused in the panel");
+  j = await corpo(await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "Pr. Silvano", grupo: "Supervisores", cpf: CPF } }));
+  const sil = j.viajantes.find(v => v.nome === "Pr. Silvano");
+  const guardado = JSON.stringify(dados.get("viajantes:painel"));
+  assert(sil.cpf === "25" && !guardado.includes("52998224725") && !guardado.includes(CPF) && !JSON.stringify(j).includes("52998224725"), "CPF stored only as a signature + last 2 digits");
+  r = await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "Pr. Outro", grupo: "Supervisores", cpf: "52998224725" } });
+  assert(r.status === 400, "same CPF cannot be used twice");
+  j = await corpo(await entrar("52998224725"));
+  assert(j.link === sil.link && (await req("/api" + j.link + "/estado")).status === 200, "CPF login opens the pastor's own report");
+  assert((await entrar(CPF, "1.1.1.1", { "X-Relatorio": "" })).status === 403, "CPF login needs the site header");
+  j = await corpo(await req("/api/admin/viajante/" + sil.id, { method: "PUT", cookie: ck, json: { telefone: "65 99999-1234", cpf: "" } }));
+  assert(j.viajantes.find(v => v.id === sil.id).cpf === "25" && (await entrar(CPF)).status === 200, "editing without CPF keeps it");
+  await req("/api/admin/viajante/" + sil.id, { method: "PUT", cookie: ck, json: { cpf: CPF2 } });
+  assert((await entrar(CPF)).status === 401 && (await entrar(CPF2)).status === 200, "changing the CPF replaces the old one");
+  r = await entrar("000.000.000-00", "2.2.2.2");
+  assert(r.status === 401 && /inválido/.test((await r.json()).erro), "invalid CPF message");
+  r = await entrar("390.533.447-05", "2.2.2.2");
+  assert(r.status === 401 && /não cadastrado/.test((await r.json()).erro), "unknown CPF message");
+  for (let k = 0; k < 8; k++) await entrar("390.533.447-05", "2.2.2.2");
+  assert((await entrar(CPF2, "2.2.2.2")).status === 429 && (await entrar(CPF2, "3.3.3.3")).status === 200, "10 wrong tries block that address for 15 min, not the others");
+  agora += 16 * 60e3;
+  assert((await entrar(CPF2, "2.2.2.2")).status === 200, "block expires");
+  agora -= 16 * 60e3;
+  await req("/api/admin/viajante/" + sil.id, { method: "DELETE", cookie: ck });
+  assert((await entrar(CPF2)).status === 401, "removed pastor cannot enter");
+}
+
 // sessões: cookie adulterado, expirado e sair
 const [exp, sig] = ck.split("=")[1].split(".");
 assert((await req("/api/admin/relatorios", { cookie: "painel=" + (Number(exp) + 9e9) + "." + sig })).status === 401, "tampered cookie refused");

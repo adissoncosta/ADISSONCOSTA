@@ -140,6 +140,8 @@ Financeiro ── /admin, /api/admin/… (senha) ────┘               �
 
 > Guia completo, passo a passo e sem termos técnicos: [PASSO-A-PASSO.md](PASSO-A-PASSO.md).
 >
+> Os pastores entram no site (endereço principal) com o **CPF**, cadastrado no painel em *Pastores → Editar*. O CPF não é guardado: só um HMAC dele (com o segredo do servidor) e os 2 últimos dígitos. 10 erros por IP (300 no total) bloqueiam por 15 minutos. O link pessoal continua funcionando.
+>
 > O quadro atual de diretores e supervisores (`quadro.js`) é cadastrado sozinho no painel na primeira vez que o site abre; depois, as mudanças são feitas pelo painel.
 
 **Caminho curto:** no GitHub crie só o segredo `VIAGEM_ADMIN_SENHA` (os do Cloudflare já existem) e rode a publicação (passo 4). Depois, no painel `/admin`, o cartão **Primeiros passos** pede o resto:

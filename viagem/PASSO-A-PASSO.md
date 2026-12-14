@@ -46,7 +46,7 @@ O Claude é quem lê a foto da nota e faz o lançamento. Cada nota lida custa al
 6. No cartão **Primeiros passos**, passo **1. Chave do Claude**, cole a chave e clique em **Salvar chave**.
    O painel testa a chave antes de guardar. Depois disso ela nunca mais aparece inteira (só os 4 últimos caracteres).
 
-## Parte 4 — Mandar os links para os pastores (5 minutos)
+## Parte 4 — Cadastrar o CPF de cada pastor (10 minutos)
 
 O quadro atual já vem cadastrado no cartão **Pastores (viajantes)**, separado por diretoria:
 
@@ -60,14 +60,26 @@ Já vem preenchido:
 - **Categoria da planilha:** diretores → *Viagens e estadias de diretores* (Pr. João Nunes → *Viagens estadias do diretor internacional*); supervisores → *Viagens e estadias de supervisores*.
 - **Vistos (quem aprova):** o supervisor é aprovado pelo diretor da sua diretoria; o diretor, pelo Pr. Joel Moreira dos Santos (Diretor Nacional de Missões).
 
+**O pastor entra no site com o CPF dele** (é a senha). Por isso, cada um precisa ter o CPF cadastrado; enquanto não tiver, o painel mostra o aviso vermelho "Sem CPF".
+
 Para cada pastor:
-1. Clique em **Editar** e confira o nome completo (como deve sair na assinatura), o cargo e os vistos. Se quiser, coloque o WhatsApp. Clique em **Salvar**.
-2. Clique em **Copiar link** e mande para ele pelo WhatsApp. Peça para ele salvar o link na tela inicial do celular.
+1. Clique em **Editar**.
+2. Preencha o **CPF** (os números estão no cadastro da Secretaria de Missões). Confira também o nome completo (como deve sair na assinatura), o cargo e os vistos. Se quiser, coloque o WhatsApp.
+3. Clique em **Salvar**. O painel passa a mostrar "Entra com o CPF (final 25)".
+
+O sistema não guarda o número do CPF: guarda só uma assinatura dele, que serve para conferir na hora da entrada, e os 2 últimos dígitos para você saber qual está cadastrado. Para trocar, edite e digite o novo CPF.
+
+Depois mande a todos, pelo WhatsApp, uma mensagem como:
+
+> Paz do Senhor! Os relatórios de viagem agora são feitos pelo site **(endereço do site, Parte 2)**. Entre com o seu CPF, mande as fotos das notas e envie. Salve o endereço na tela inicial do celular.
 
 Outras ações:
+- **Copiar link**: o link pessoal do pastor, que abre o relatório dele sem digitar o CPF (útil para quem tem dificuldade).
 - **Novo link**: se um link vazar, gera outro e o antigo para de funcionar.
-- **Remover**: corta o acesso (os relatórios já enviados continuam no painel).
+- **Remover**: corta o acesso, pelo CPF e pelo link (os relatórios já enviados continuam no painel).
 - **+ Cadastrar pastor**: para alguém novo (missionário, supervisor que entrou etc.).
+
+> **Cuidado:** como o CPF aparece em notas fiscais e cadastros, quem souber o CPF de um pastor consegue entrar no relatório dele. Os relatórios passam sempre pela sua conferência no painel antes de ir para o sistema financeiro. Depois de 10 CPFs errados, o site bloqueia aquele aparelho por 15 minutos.
 
 ## Parte 5 — Arquivar no Google Drive (opcional, 15 minutos)
 
@@ -96,7 +108,7 @@ Faça com a **conta Google onde os arquivos devem ficar**.
 
 ## Parte 6 — Testar (5 minutos)
 
-1. Abra o link de um pastor no celular (pode ser o seu teste com o link do Pr. Elias).
+1. Abra o endereço do site no celular e entre com o CPF de um pastor cadastrado (pode ser o seu, cadastrado como teste).
 2. Preencha o motivo da viagem e mande 2 ou 3 fotos de notas.
 3. Em alguns segundos os lançamentos aparecem sozinhos; destino e datas são preenchidos pelas notas. Se alguma nota não puder ser lida, o site pede para preencher à mão.
 4. Clique em **Enviar relatório**.
@@ -110,7 +122,7 @@ Depois do teste, apague o relatório de teste do seu sistema financeiro (se impo
 ## Dúvidas comuns
 
 - **Esqueci a senha do painel:** crie de novo o segredo `VIAGEM_ADMIN_SENHA` no GitHub (Parte 1, botão de editar) e rode a publicação (Parte 2).
-- **Um pastor perdeu o link:** no painel, *Copiar link* de novo. Se o link foi parar com outra pessoa, use *Novo link*.
+- **Um pastor não consegue entrar:** confira no painel se o CPF dele está cadastrado ("Entra com o CPF, final …") e se os 2 últimos dígitos batem. Se errou muitas vezes, espere 15 minutos. Ou mande o link pessoal dele (*Copiar link*).
 - **Mudou o quadro (novo supervisor ou diretor):** no painel, *+ Cadastrar pastor* para quem entrou e *Remover* para quem saiu. Para trocar só o nome ou o cargo, *Editar*.
 - **Uma nota saiu com dado errado:** o pastor corrige no próprio site antes de enviar; depois de enviado, você ajusta CNPJ, categoria e centro de custo em *Detalhes*, no painel.
 - **Custo:** o Cloudflare e o Google Drive são gratuitos nesse volume; só a leitura das notas pelo Claude é paga, por nota lida.

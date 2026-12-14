@@ -98,12 +98,12 @@ export function autorizado(req, env) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (req.method === "GET" && url.pathname === "/") {
+    if (req.method === "GET" && url.pathname === "/status") {
       // a chave do Claude, os viajantes e o Google podem estar no painel: o painel mostra o que falta
       const faltam = ["WEBHOOK_TOKEN", "ADMIN_SENHA"].filter(k => !env[k]);
       return json({ servico: "Relatório de Despesas de Viagem", painel: url.origin + "/admin", whatsapp: !!(env.GREENAPI_INSTANCE && env.GREENAPI_TOKEN), faltam });
     }
-    if (/^\/(v\/|admin\/?$|api\/(v|admin)\/|estilo\.css$|viajante\.js$|admin\.js$)/.test(url.pathname)) return relatorios(env).fetch(req);
+    if (/^\/($|entrar$|entrar\.js$|api\/entrar$|v\/|admin\/?$|api\/(v|admin)\/|estilo\.css$|viajante\.js$|admin\.js$)/.test(url.pathname)) return relatorios(env).fetch(req);
     const arq = url.pathname.match(/^\/(r|a)\/([a-f0-9]{16})(?:\.pdf)?$/);
     if (req.method === "GET" && arq) {
       const [, tipo, id] = arq;

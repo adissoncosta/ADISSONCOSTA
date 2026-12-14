@@ -18,9 +18,9 @@ import {
 import { CATEGORIAS } from "./leitor.js";
 import { arquivarComprovante, concluirConexao, desconectar, driveConfigurado, situacaoDrive, urlConectar } from "./drive.js";
 import { linhasPlanilha, categoriaPadrao, CATEGORIAS_FIN, CENTRO_CUSTO } from "./planilha.js";
-import { agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
+import { cpfValido, digitos, agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
 import { GRUPOS, DIRETORIAS } from "./quadro.js";
-import { PAGINA_VIAJANTE, PAGINA_ADMIN, JS_VIAJANTE, JS_ADMIN, CSS } from "./paginas.js";
+import { PAGINA_VIAJANTE, PAGINA_ADMIN, PAGINA_ENTRAR, JS_VIAJANTE, JS_ADMIN, JS_ENTRAR, CSS } from "./paginas.js";
 
 const COOKIE = "painel";
 const SESSAO_MS = 12 * 3600e3;
@@ -341,6 +341,28 @@ async function entrar(ctx, req) {
   return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=${valor}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSAO_MS / 1000}` });
 }
 
+// ---------- entrada do pastor pelo CPF ----------
+// O CPF não fica guardado: só uma assinatura dele (HMAC com o segredo do servidor) e os 2 últimos dígitos.
+export const assinaturaCpf = (env, cpf) => assinar(segredo(env), "cpf:" + digitos(cpf));
+const CPF_POR_IP = 10, CPF_GERAL = 300;
+
+async function entrarCpf(ctx, req) {
+  if (req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
+  if (!segredo(ctx.env)) return erro("O site ainda não foi configurado.", 503);
+  const ip = req.headers.get("CF-Connecting-IP") || "?";
+  const agora = ctx.agora();
+  const lim = (await ctx.store.get("tentativas:cpf")) || { desde: agora, ips: {}, geral: 0 };
+  if (agora - lim.desde > JANELA_TENTATIVAS_MS) { lim.desde = agora; lim.ips = {}; lim.geral = 0; }
+  if ((lim.ips[ip] || 0) >= CPF_POR_IP || lim.geral >= CPF_GERAL) return erro("Muitas tentativas. Espere 15 minutos e tente de novo.", 429);
+  const { cpf } = await req.json().catch(() => ({}));
+  const errou = async msg => { lim.ips[ip] = (lim.ips[ip] || 0) + 1; lim.geral++; await ctx.store.put("tentativas:cpf", lim); return erro(msg, 401); };
+  if (!cpfValido(cpf)) return errou("CPF inválido. Confira os números.");
+  const assinatura = await assinaturaCpf(ctx.env, cpf);
+  const vj = viajantes(ctx.env).find(v => v.cpf_assinatura === assinatura || (v.cpf && digitos(v.cpf) === digitos(cpf)));
+  if (!vj) return errou("CPF não cadastrado. Fale com o financeiro do Ministério de Missões.");
+  return json({ link: "/v/" + await linkViajante(ctx.env, vj), nome: vj.nome });
+}
+
 async function rotaAdmin(ctx, req, resto) {
   const m = req.method;
   if (m === "POST" && resto === "entrar") {
@@ -395,6 +417,14 @@ async function rotaAdmin(ctx, req, resto) {
       const c = await req.json().catch(() => ({}));
       const vj = lerViajante(c, r ? lista[i] : { id: novoId() });
       if (typeof vj === "string") return erro(vj);
+      const cpf = String(c.cpf ?? "").trim();
+      if (cpf) {
+        if (!cpfValido(cpf)) return erro("CPF inválido. Confira os números.");
+        vj.cpf_assinatura = await assinaturaCpf(ctx.env, cpf);
+        vj.cpf_fim = digitos(cpf).slice(-2);
+        if (viajantes(ctx.env).some(o => o.id !== vj.id && (o.cpf_assinatura === vj.cpf_assinatura || (o.cpf && digitos(o.cpf) === digitos(cpf)))))
+          return erro("Esse CPF já está cadastrado em outro pastor.");
+      }
       if (r) lista[i] = vj; else lista.push(vj);
     }
     await store.put(K.viajantesPainel, lista);
@@ -475,7 +505,7 @@ function lerViajante(c, antes) {
     if (!tx) telefones = [];
     else { const tel = lerTelefone(tx); if (!tel) return "Telefone inválido. Use DDD + número, ex.: 65 99999-0000."; telefones = [tel]; }
   }
-  return { id: antes.id, versao_link: antes.versao_link || 1, nome, cargo: t("cargo"), quem: t("quem", 200), visto_nome: t("visto_nome"), visto_cargo: t("visto_cargo"),
+  return { id: antes.id, versao_link: antes.versao_link || 1, nome, cpf_assinatura: antes.cpf_assinatura, cpf_fim: antes.cpf_fim, cargo: t("cargo"), quem: t("quem", 200), visto_nome: t("visto_nome"), visto_cargo: t("visto_cargo"),
     diretoria, telefones, financeiro: { ...(antes.financeiro || {}), categoria: GRUPOS[grupo] } };
 }
 
@@ -485,6 +515,7 @@ async function listaViajantes(ctx) {
     nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj), origem: vj.painel ? "painel" : "github",
     ...(vj.painel ? { id: vj.id, cargo: vj.cargo || "", quem: vj.quem || "", visto_nome: vj.visto_nome || "", visto_cargo: vj.visto_cargo || "", telefone: vj.telefones[0] || "" } : {}),
     grupo: grupoDoViajante(vj), diretoria: vj.diretoria || "",
+    cpf: vj.cpf_fim || (vj.cpf ? digitos(vj.cpf).slice(-2) : ""),
   });
   // por diretoria (diretor primeiro); quem não tem diretoria fica no fim
   const ordem = v => (v.diretoria ? DIRETORIAS.indexOf(v.diretoria) : 99) * 10 + (/Diretor/.test(v.grupo) ? 0 : 1);
@@ -539,6 +570,9 @@ export async function atenderSite(ctx, req) {
   if (req.method === "GET" && p === "/viajante.js") return estatico(JS_VIAJANTE, "text/javascript; charset=utf-8");
   if (req.method === "GET" && p === "/admin.js") return estatico(JS_ADMIN, "text/javascript; charset=utf-8");
   if (req.method === "GET" && (p === "/admin" || p === "/admin/")) return html(PAGINA_ADMIN);
+  if (req.method === "GET" && (p === "/" || p === "/entrar")) return html(PAGINA_ENTRAR);
+  if (req.method === "GET" && p === "/entrar.js") return estatico(JS_ENTRAR, "text/javascript; charset=utf-8");
+  if (req.method === "POST" && p === "/api/entrar") return entrarCpf(ctx, req);
   if (req.method === "GET" && /^\/v\/[a-f0-9]{24}$/.test(p)) return html(PAGINA_VIAJANTE);
   if ((r = p.match(/^\/api\/v\/([a-f0-9]{24})\/(.+)$/))) return rotaViajante(ctx, req, r[1], r[2]);
   if ((r = p.match(/^\/api\/admin\/(.+)$/))) return rotaAdmin(ctx, req, r[1]);

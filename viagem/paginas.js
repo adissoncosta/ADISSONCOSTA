@@ -130,6 +130,23 @@ export const PAGINA_VIAJANTE = cabecalhoHtml("Relatório de Despesas de Viagem",
 </div>
 </body></html>`;
 
+export const PAGINA_ENTRAR = cabecalhoHtml("Relatório de Despesas de Viagem – Entrar", "entrar.js") + `
+<body>
+<header><h1>Relatório de Despesas de Viagem</h1><p>Ministério de Missões</p></header>
+<main>
+  <section class="cartao" style="max-width:420px;margin:24px auto">
+    <h2>Entrar</h2>
+    <p class="dica" style="margin-top:0">Digite o seu CPF para abrir o seu relatório.</p>
+    <form id="formCpf">
+      <label for="cpf">CPF</label><input id="cpf" inputmode="numeric" autocomplete="username" placeholder="000.000.000-00" maxlength="14" required>
+      <div style="margin-top:12px"><button class="principal" type="submit" style="width:100%">Entrar</button></div>
+    </form>
+    <div id="falha" class="erro escondido" style="margin-top:12px"></div>
+    <p class="dica">Não consegue entrar? Fale com o financeiro do Ministério de Missões.</p>
+  </section>
+</main>
+</body></html>`;
+
 export const PAGINA_ADMIN = cabecalhoHtml("Painel do financeiro – Relatórios de viagem", "admin.js") + `
 <body>
 <header><div class="linha-flex" style="justify-content:space-between;max-width:1100px;margin:0 auto"><div><h1>Relatórios de viagem</h1><p>Painel do financeiro</p></div><button id="sair" class="escondido" type="button">Sair</button></div></header>
@@ -202,6 +219,20 @@ async function api(caminho, opcoes = {}) {
   return dados;
 }
 function mostrarFalha(msg) { const f = $("falha"); f.textContent = msg; f.classList.toggle("escondido", !msg); if (msg) f.scrollIntoView({ behavior: "smooth", block: "center" }); }
+`;
+
+export const JS_ENTRAR = COMUM + `
+const campo = $("cpf");
+campo.addEventListener("input", () => {
+  const d = campo.value.replace(/\\D/g, "").slice(0, 11);
+  campo.value = d.replace(/(\\d{3})(\\d)/, "$1.$2").replace(/(\\d{3})\\.(\\d{3})(\\d)/, "$1.$2.$3").replace(/\\.(\\d{3})(\\d{1,2})$/, ".$1-$2");
+});
+$("formCpf").addEventListener("submit", async e => {
+  e.preventDefault();
+  const botao = e.target.querySelector("button"); botao.disabled = true; mostrarFalha("");
+  try { location.href = (await api("/api/entrar", { method: "POST", json: { cpf: campo.value } })).link; }
+  catch (erro) { mostrarFalha(erro.message); botao.disabled = false; }
+});
 `;
 
 export const JS_VIAJANTE = COMUM + `
@@ -567,6 +598,7 @@ function formViajante(v) {
       el("div", {}, el("label", {}, "Diretoria"), diretoria),
       campo("Cargo", "cargo", { placeholder: "Diretor de Missões Sul, Sudeste e Centro Oeste" }),
       campo("Quem viaja (sugestão)", "quem", { placeholder: "Pr. Elias Torres Rosa e Esposa" }),
+      campo("CPF (é a senha de entrada)", "cpf", { placeholder: v.cpf ? "cadastrado, final " + v.cpf + " (preencha só para trocar)" : "000.000.000-00", inputMode: "numeric", value: "" }),
       campo("WhatsApp (opcional)", "telefone", { placeholder: "65 99999-0000", inputMode: "tel" }),
       campo("Vistos: nome de quem aprova", "visto_nome", { placeholder: "Pr. Joel Moreira dos Santos" }),
       campo("Vistos: cargo", "visto_cargo", { placeholder: "Diretor Nacional de Missões" })),
@@ -599,7 +631,8 @@ function desenharViajantes() {
           v.origem === "painel" ? el("button", { type: "button", onclick: () => { edicao.classList.toggle("escondido"); if (!edicao.firstChild) edicao.append(formViajante(v)); } }, "Editar") : null,
           v.origem === "painel" ? el("button", { type: "button", onclick: () => acaoViajante(v, "link") }, "Novo link") : null,
           v.origem === "painel" ? el("button", { class: "perigo", type: "button", onclick: () => acaoViajante(v, "apagar") }, "Remover") : el("span", { class: "dica" }, "(segredo do GitHub)"))),
-      v.origem === "painel" && !v.telefone ? el("div", { class: "dica" }, "WhatsApp não cadastrado (opcional: toque em Editar)") : null,
+      v.origem === "painel" && !v.cpf ? el("div", { class: "erro", style: "margin-top:6px;padding:6px 10px" }, "Sem CPF: ainda não consegue entrar. Toque em Editar e preencha o CPF.") : null,
+      v.cpf ? el("div", { class: "dica" }, "Entra com o CPF (final " + v.cpf + ")" + (v.telefone ? "" : " · WhatsApp não cadastrado")) : null,
       edicao);
     return titulo ? [titulo, cartao] : [cartao];
   }));
