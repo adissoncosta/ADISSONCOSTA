@@ -67,11 +67,11 @@ assert(lerWebhook(txt("oi")).arquivo === null && lerWebhook({ ...txt("x"), sende
 
 // ---- leitor (Claude simulado) ----
 let pedido;
-const clienteFalso = resposta => ({ beta: { messages: { create: async p => { pedido = p; return resposta; } } } });
+const clienteFalso = resposta => ({ messages: { create: async p => { pedido = p; return resposta; } } });
 let r = await lerComprovante(clienteFalso({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ lancamentos: [{ data: "2026-10-16", documento: "92487", favorecido: "WMS Supermercados do Brasil Ltda", despesa: "Alimentação", valor: 25.98 }], problema: "" }) }] }),
   { arquivo: { mime: "image/jpeg", base64: "AAAA" }, texto: "", viagem: { destino: "Cuiabá", saida: "2026-10-15", retorno: "2026-10-19" }, hoje: "2026-10-20" });
 assert(r.lancamentos[0].doc === "92487" && r.lancamentos[0].valor === 25.98 && r.problema === "", "reader parses structured output");
-assert(pedido.model === "claude-opus-5-5" && pedido.output_config.format.type === "json_schema" && pedido.messages[0].content[0].type === "image"
+assert(pedido.model === "claude-haiku-5-5" && !("fallbacks" in pedido) && pedido.output_config.format.type === "json_schema" && pedido.messages[0].content[0].type === "image"
   && pedido.messages[0].content[1].text.includes("2026-10-15"), "reader sends image + trip context");
 await lerComprovante(clienteFalso({ stop_reason: "end_turn", content: [{ type: "text", text: '{"lancamentos":[],"problema":"ilegível"}' }] }), { arquivo: { mime: "application/pdf", base64: "AAAA" } });
 assert(pedido.messages[0].content[0].type === "document", "PDF goes as a document block");

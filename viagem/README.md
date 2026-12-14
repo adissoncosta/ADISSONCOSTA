@@ -52,7 +52,7 @@ Relatórios de Viagem/
 
 ## O que ele faz
 
-- **Lê o comprovante com o Claude** (`claude-opus-5-5`, visão + saída em JSON validado): NFC-e, cupom, nota fiscal, recibo, voucher de estacionamento, extrato de tag de pedágio, em foto ou PDF. Segue as convenções do relatório modelo:
+- **Lê o comprovante com o Claude** (`claude-haiku-5-5`, visão + saída em JSON validado): NFC-e, cupom, nota fiscal, recibo, voucher de estacionamento, extrato de tag de pedágio, em foto ou PDF. Segue as convenções do relatório modelo:
   - **Nº DOC.**: número da NFC-e sem zeros à esquerda (`000143135` → `143135`); código da reserva em vouchers; placa do carro em extratos de tag.
   - **FAVORECIDO**: razão social do emitente em letras normais (`ARCOS DOURADOS COMERCIO DE ALIMENTOS SA` → `Arcos Dourados Comercio de Alimentos`).
   - **DESPESA**: Abastecimento, Alimentação, Hospedagem, Estacionamento, Pedágio, Transporte, Passagem, Material ou Outros.
@@ -154,7 +154,7 @@ Os segredos do GitHub, se existirem, valem mais que o painel (e o painel não os
 
 ### 1. Claude (leitura dos comprovantes)
 
-Crie uma chave de API em https://platform.claude.com (*API Keys*). Cole no painel (*Primeiros passos*) ou crie o segredo `ANTHROPIC_API_KEY`. Cada comprovante lido é uma chamada ao modelo `claude-opus-5-5`; para gastar menos, troque `MODELO` em `leitor.js` por `claude-sonnet-5-5` ou `claude-haiku-5-5`.
+Crie uma chave de API em https://platform.claude.com (*API Keys*). Cole no painel (*Primeiros passos*) ou crie o segredo `ANTHROPIC_API_KEY`. Cada comprovante lido é uma chamada ao modelo `claude-haiku-5-5`, o mais barato do Claude (bem menos de 1 centavo por nota). Se a leitura não estiver boa o bastante, troque `MODELO` em `leitor.js` por `claude-sonnet-5-5` ou `claude-opus-5-5` (mais caros).
 
 ### 2. Green API (WhatsApp, opcional)
 

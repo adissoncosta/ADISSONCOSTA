@@ -6,7 +6,8 @@
 
 import { documento } from "../nfse/documentos.js";
 
-export const MODELO = "claude-opus-5-5";
+// Claude Haiku 5.5: o modelo mais barato do Claude; uma nota sai por bem menos de 1 centavo.
+export const MODELO = "claude-haiku-5-5";
 
 export const CATEGORIAS = ["Abastecimento", "Alimentação", "Hospedagem", "Estacionamento", "Pedágio", "Transporte", "Passagem", "Material", "Outros"];
 
@@ -79,11 +80,9 @@ export async function lerComprovante(client, { arquivo = null, texto = "", viage
   const bloco = blocoArquivo(arquivo);
   const content = bloco ? [bloco, { type: "text", text: contexto }] : [{ type: "text", text: contexto }];
 
-  const resposta = await client.beta.messages.create({
+  const resposta = await client.messages.create({
     model: MODELO,
     max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
     output_config: { effort: "medium", format: { type: "json_schema", schema: ESQUEMA } },
     system: SISTEMA,
     messages: [{ role: "user", content }],
