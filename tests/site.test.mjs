@@ -382,6 +382,44 @@ assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", c
   dados.set("viajantes:painel", antes); ctx.env.VIAJANTES_PAINEL = antes || [];
 }
 
+// ---- aprovação dos relatórios (ex.: Pr. Joel, Diretor Nacional) ----
+{
+  const JOEL = "111.444.777-35";
+  j = await corpo(await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "Pr. Joel Moreira dos Santos", cargo: "Diretor Nacional de Missões", grupo: "Diretores", cpf: JOEL, aprovador: true } }));
+  const joelPainel = j.viajantes.find(v => v.nome === "Pr. Joel Moreira dos Santos");
+  assert(joelPainel.aprovador === true, "panel marks the approver");
+  const J = "/api" + (await corpo(await req("/api/entrar", { method: "POST", json: { cpf: JOEL }, headers: { "CF-Connecting-IP": "7.7.7.7" } }))).link + "/";
+  j = await corpo(await req(J + "estado"));
+  assert(j.viajante.aprovador === true, "approver flag in his page state");
+  assert((await req(V + "aprovacoes")).status === 404 && (await req(V + "aprovacoes/" + relId + ".pdf")).status === 404, "a normal pastor cannot see other reports");
+  j = await corpo(await req(J + "aprovacoes"));
+  assert(j.relatorios.length >= 1 && j.relatorios.some(x => x.relId === relId && x.nome === "Pr. Elias Torres Rosa" && x.aprovacao === null), "approver sees everyone's reports");
+  r = await req(J + "aprovacoes/" + relId + ".pdf");
+  assert(r.status === 200 && r.headers.get("Content-Type") === "application/pdf", "approver opens the PDF");
+  r = await req(J + "aprovacoes/" + relId, { method: "POST", json: { decisao: "reprovado" } });
+  assert(r.status === 400, "not approving needs a reason");
+  r = await req(J + "aprovacoes/" + relId, { method: "POST", json: { decisao: "aprovado" }, headers: { "X-Relatorio": "" } });
+  assert(r.status === 403, "decision needs the site header");
+  r = await req(V + "aprovacoes/" + relId, { method: "POST", json: { decisao: "aprovado" } });
+  assert(r.status === 404, "a normal pastor cannot approve");
+  r = await req(J + "aprovacoes/" + relId, { method: "POST", json: { decisao: "reprovado", obs: "Falta a nota do hotel" } });
+  assert(r.status === 200, "approver can refuse with a reason");
+  j = await corpo(await req(V + "estado"));
+  assert(j.enviados.find(x => x.relId === relId).aprovacao.obs === "Falta a nota do hotel", "pastor sees the reason");
+  j = await corpo(await req(J + "aprovacoes/" + relId, { method: "POST", json: { decisao: "aprovado" } }));
+  assert(j.aprovacao.decisao === "aprovado" && j.aprovacao.nome === "Pr. Joel Moreira dos Santos" && j.aprovacao.data === "2026-10-20", "approve after correction");
+  j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
+  assert(j.relatorios.find(x => x.relId === relId).aprovacao.decisao === "aprovado", "finance panel shows the approval");
+  j = await corpo(await req("/api/admin/relatorio/" + relId, { cookie: ck }));
+  assert(j.relatorio.aprovacao.nome === "Pr. Joel Moreira dos Santos", "finance detail shows who approved");
+  const pdfTxt = new TextDecoder("latin1").decode(new Uint8Array(await (await req("/api/admin/r/" + relId + ".pdf", { cookie: ck })).arrayBuffer()));
+  const hx = t => "<" + [...new TextEncoder().encode(t)].map(c => c.toString(16).padStart(2, "0")).join("") + ">";
+  assert(pdfTxt.includes(hx("VISTOS: APROVADO PELO SITE")) && pdfTxt.includes(hx("Pr. Joel Moreira dos Santos")) && pdfTxt.includes(hx("DATA: 20/10/2026")), "approved PDF carries the approval in VISTOS");
+  j = await corpo(await req("/api/admin/viajante/" + joelPainel.id, { method: "PUT", cookie: ck, json: { aprovador: false } }));
+  assert((await req(J + "aprovacoes")).status === 404, "removing the role closes the list");
+  await req("/api/admin/viajante/" + joelPainel.id, { method: "DELETE", cookie: ck });
+}
+
 // sessões: cookie adulterado, expirado e sair
 const [exp, sig] = ck.split("=")[1].split(".");
 assert((await req("/api/admin/relatorios", { cookie: "painel=" + (Number(exp) + 9e9) + "." + sig })).status === 401, "tampered cookie refused");

@@ -16,7 +16,7 @@ import {
   preencherPelasNotas, faltando, incompletos,
 } from "./relatorio.js";
 import { CATEGORIAS } from "./leitor.js";
-import { arquivarComprovante, concluirConexao, desconectar, driveConfigurado, situacaoDrive, urlConectar } from "./drive.js";
+import { arquivarComprovante, arquivarRelatorio, concluirConexao, desconectar, driveConfigurado, situacaoDrive, urlConectar } from "./drive.js";
 import { linhasPlanilha, categoriaPadrao, CATEGORIAS_FIN, CENTRO_CUSTO } from "./planilha.js";
 import { cpfValido, digitos, agoraBrasilia, valor as lerValor, documento as lerDocumento, telefone as lerTelefone } from "../nfse/documentos.js";
 import { GRUPOS, DIRETORIAS } from "./quadro.js";
@@ -155,9 +155,11 @@ async function rotaViajante(ctx, req, token, resto) {
 
   if (m === "GET" && resto === "estado") {
     const hist = (await store.get(K.historico(chave))) || [];
+    const indice = new Map(((await store.get(K.enviados)) || []).map(e => [e.relId, e]));
     return json({
-      viajante: { nome: vj.nome, quem: vj.quem || vj.nome }, viagem: vistaViagem(v), hoje,
-      enviados: hist.slice().reverse().map(h => ({ relId: h.relId, destino: h.destino, estado: h.estado, saida: h.saida, retorno: h.retorno, total: h.total, enviado: h.fechado })),
+      viajante: { nome: vj.nome, quem: vj.quem || vj.nome, aprovador: !!vj.aprovador }, viagem: vistaViagem(v), hoje,
+      enviados: hist.slice().reverse().map(h => ({ relId: h.relId, destino: h.destino, estado: h.estado, saida: h.saida, retorno: h.retorno, total: h.total, enviado: h.fechado,
+        aprovacao: resumoAprovacao(indice.get(h.relId)?.aprovacao) })),
       categorias: CATEGORIAS, ufs: UFS,
     });
   }
@@ -178,10 +180,40 @@ async function rotaViajante(ctx, req, token, resto) {
     const p = await gerarPdf(store, r[1]);
     return p ? arquivo(p.pdf, "application/pdf", p.nome) : erro("Não encontrado.", 404);
   }
+  // ---- aprovador (ex.: Diretor Nacional): vê os relatórios enviados por todos ----
+  if (resto === "aprovacoes" || resto.startsWith("aprovacoes/")) {
+    if (!vj.aprovador) return erro("Não encontrado.", 404);
+    if (m === "GET" && resto === "aprovacoes") {
+      const lista = ((await store.get(K.enviados)) || []).slice().reverse();
+      return json({ relatorios: lista.map(e => ({ relId: e.relId, nome: e.nome, quem: e.quem, destino: e.destino, estado: e.estado, saida: e.saida, retorno: e.retorno,
+        total: e.total, itens: e.itens, enviado: e.enviado, aprovacao: resumoAprovacao(e.aprovacao) })) });
+    }
+    if (m === "GET" && (r = resto.match(/^aprovacoes\/([a-f0-9]{16})\.pdf$/))) {
+      const p = await gerarPdf(store, r[1]);
+      return p ? arquivo(p.pdf, "application/pdf", p.nome) : erro("Não encontrado.", 404);
+    }
+  }
   if (m === "GET") return erro("Não encontrado.", 404);
 
   // alterações: exigem o cabeçalho do próprio site (um formulário de outro site não consegue mandá-lo)
   if (req.headers.get("X-Relatorio") !== "1") return erro("Pedido recusado.", 403);
+
+  if (m === "POST" && (r = resto.match(/^aprovacoes\/([a-f0-9]{16})$/))) {
+    if (!vj.aprovador) return erro("Não encontrado.", 404);
+    const c = await req.json().catch(() => ({}));
+    if (!["aprovado", "reprovado"].includes(c.decisao)) return erro("Escolha aprovar ou não aprovar.");
+    const obs = String(c.obs || "").trim().slice(0, 500);
+    if (c.decisao === "reprovado" && obs.length < 3) return erro("Escreva o motivo para não aprovar (ele aparece para o financeiro e para o pastor).");
+    const rel = await store.get(K.relatorio(r[1]));
+    if (!rel) return erro("Relatório não encontrado.", 404);
+    const ap = { decisao: c.decisao, nome: vj.nome, cargo: vj.cargo || "", em: ctx.agora(), data: hoje, obs };
+    rel.aprovacao = ap;
+    await store.put(K.relatorio(r[1]), rel);
+    await atualizarIndice(store, r[1], { aprovacao: ap });
+    // cópia do PDF aprovado no Google Drive (se estiver conectado)
+    if (ap.decisao === "aprovado") await arquivarRelatorio(ctx, rel, nomeArquivo(rel).replace(/\.pdf$/, " - aprovado.pdf")).catch(e => console.error("drive:", e.message));
+    return json({ ok: true, aprovacao: resumoAprovacao(ap) });
+  }
 
   if (m === "PUT" && resto === "cabecalho") {
     const c = await req.json().catch(() => null);
@@ -560,7 +592,7 @@ function lerViajante(c, antes) {
     else { const tel = lerTelefone(tx); if (!tel) return "Telefone inválido. Use DDD + número, ex.: 65 99999-0000."; telefones = [tel]; }
   }
   return { id: antes.id, versao_link: antes.versao_link || 1, nome, cpf_assinatura: antes.cpf_assinatura, cpf_fim: antes.cpf_fim, cargo: t("cargo"), quem: t("quem", 200), visto_nome: t("visto_nome"), visto_cargo: t("visto_cargo"),
-    diretoria, telefones, financeiro: { ...(antes.financeiro || {}), categoria: GRUPOS[grupo] } };
+    diretoria, telefones, aprovador: "aprovador" in c ? !!c.aprovador : !!antes.aprovador, financeiro: { ...(antes.financeiro || {}), categoria: GRUPOS[grupo] } };
 }
 
 async function listaViajantes(ctx) {
@@ -569,7 +601,7 @@ async function listaViajantes(ctx) {
     nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj), origem: vj.painel ? "painel" : "github",
     ...(vj.painel ? { id: vj.id, cargo: vj.cargo || "", quem: vj.quem || "", visto_nome: vj.visto_nome || "", visto_cargo: vj.visto_cargo || "", telefone: vj.telefones[0] || "" } : {}),
     grupo: grupoDoViajante(vj), diretoria: vj.diretoria || "",
-    cpf: vj.cpf_fim || (vj.cpf ? digitos(vj.cpf).slice(-2) : ""),
+    cpf: vj.cpf_fim || (vj.cpf ? digitos(vj.cpf).slice(-2) : ""), aprovador: !!vj.aprovador,
   });
   // por diretoria (diretor primeiro); quem não tem diretoria fica no fim
   const ordem = v => (v.diretoria ? DIRETORIAS.indexOf(v.diretoria) : 99) * 10 + (/Diretor/.test(v.grupo) ? 0 : 1);
@@ -594,7 +626,7 @@ function vistaAdmin(rel) {
   const linhas = linhasPlanilha(rel, { financeiro: fin });
   const porN = new Map(ordenarItens(rel.itens).map((i, k) => [i.n, linhas[k]]));
   return {
-    relId: rel.relId, nome: rel.assinatura?.nome, quem: rel.quem, destino: rel.destino, estado: rel.estado, motivo: rel.motivo,
+    relId: rel.relId, aprovacao: resumoAprovacao(rel.aprovacao), nome: rel.assinatura?.nome, quem: rel.quem, destino: rel.destino, estado: rel.estado, motivo: rel.motivo,
     saida: rel.saida, retorno: rel.retorno, adiantado: rel.adiantado || 0, total: totais(rel).subtotal, descricao: rel.descricao,
     centroCusto: rel.centroCusto || "", centroCustoPadrao: fin.centro_custo || CENTRO_CUSTO,
     categoria: rel.categoriaFin || "", categoriaPadrao: categoriaPadrao(rel), categorias: CATEGORIAS_FIN,
@@ -604,6 +636,9 @@ function vistaAdmin(rel) {
     })),
   };
 }
+
+// o que aparece da aprovação (para o pastor, o aprovador e o financeiro)
+const resumoAprovacao = a => a ? { decisao: a.decisao, nome: a.nome, data: a.data, obs: a.obs || "" } : null;
 
 async function atualizarIndice(store, relId, mud) {
   const lista = (await store.get(K.enviados)) || [];

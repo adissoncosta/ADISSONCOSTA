@@ -211,7 +211,8 @@ function paginaRelatorio(v, itens, { continuacao = false, ultima = true } = {}) 
     p.texto(x + 3, yAss - 21.5, cargo || "", { tam: 8.5, max: w - 6 });
     p.texto(x + 3, yAss - 33.5, "DATA:" + (data ? " " + data : ""), { tam: 8.5 });
   };
-  bloco(X0, 240, "VISTOS:", v.visto?.nome, v.visto?.cargo, "");
+  const ap = v.aprovacao?.decisao === "aprovado" ? v.aprovacao : null;
+  bloco(X0, 240, ap ? "VISTOS: APROVADO PELO SITE" : "VISTOS:", ap ? ap.nome : v.visto?.nome, ap ? (ap.cargo || v.visto?.cargo) : v.visto?.cargo, ap ? dataBr(ap.data) : "");
   bloco(X1 - 255, 255, "", v.assinatura?.nome, v.assinatura?.cargo, dataBr(v.dataRelatorio));
   p.linha(X0, yAss - 36, X1, yAss - 36, 0.8);
   return p;

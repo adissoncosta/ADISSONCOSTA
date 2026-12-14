@@ -48,6 +48,9 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .selo.novo{background:var(--azul2);color:var(--azul)}
 .selo.importado{background:var(--verde2);color:var(--verde)}
 .selo.falta{background:var(--amarelo2);color:var(--amarelo)}
+.selo.aprovado{background:var(--verde2);color:var(--verde)}
+.selo.reprovado{background:#fde8e8;color:#b42318}
+.selo.aguarda{background:#eef0f3;color:var(--suave)}
 .acoes{display:flex;gap:6px;flex-wrap:wrap}
 .acoes .botao,.acoes button{min-height:36px;padding:7px 11px;font-size:14px}
 .rolagem{overflow-x:auto}
@@ -67,6 +70,13 @@ export const PAGINA_VIAJANTE = cabecalhoHtml("Relatório de Despesas de Viagem",
 <main>
   <div id="falha" class="erro escondido"></div>
   <div id="enviado" class="cartao escondido"></div>
+
+  <section class="cartao escondido" id="cartaoAprovar">
+    <div class="linha-flex" style="justify-content:space-between"><h2 style="margin:0">Relatórios para aprovar</h2>
+      <label class="linha-flex" style="margin:0;color:inherit;font-size:14px"><input type="checkbox" id="verDecididos" style="width:auto"> mostrar já decididos</label></div>
+    <p class="dica">Relatórios enviados por todos os pastores. Abra o PDF, confira e aprove. Para não aprovar, escreva o motivo.</p>
+    <div id="aprovar"></div>
+  </section>
 
   <div id="app" class="escondido">
   <section class="cartao">
@@ -227,6 +237,10 @@ async function api(caminho, opcoes = {}) {
   if (!r.ok) { const e = new Error(dados.erro || "Erro " + r.status); e.status = r.status; throw e; }
   return dados;
 }
+function seloAprovacao(a) {
+  if (!a) return el("span", { class: "selo aguarda" }, "Aguardando aprovação");
+  return el("span", { class: "selo " + a.decisao, title: a.obs || "" }, (a.decisao === "aprovado" ? "Aprovado" : "Não aprovado") + " · " + a.nome + " · " + dataBr(a.data));
+}
 function mostrarFalha(msg) { const f = $("falha"); f.textContent = msg; f.classList.toggle("escondido", !msg); if (msg) f.scrollIntoView({ behavior: "smooth", block: "center" }); }
 `;
 
@@ -265,6 +279,40 @@ async function carregar() {
   $("previa").href = base + "previa.pdf";
   desenhar(estado.viagem);
   desenharEnviados();
+  if (estado.viajante.aprovador) carregarAprovacoes();
+}
+
+let aprovacoes = [];
+async function carregarAprovacoes() {
+  try { aprovacoes = (await api(base + "aprovacoes")).relatorios; } catch (e) { return mostrarFalha(e.message); }
+  $("cartaoAprovar").classList.remove("escondido");
+  desenharAprovacoes();
+}
+function desenharAprovacoes() {
+  const todos = $("verDecididos").checked, l = aprovacoes.filter(r => todos || !r.aprovacao);
+  const pend = aprovacoes.filter(r => !r.aprovacao).length;
+  $("aprovar").replaceChildren(el("p", { class: "dica", style: "margin-top:0" }, pend ? pend + " aguardando a sua aprovação." : "Nenhum relatório aguardando aprovação."),
+    ...l.map(r => {
+      const motivo = el("input", { placeholder: "Motivo (obrigatório para não aprovar)", value: "" });
+      const msg = el("div");
+      const decidir = async decisao => {
+        msg.replaceChildren();
+        try {
+          const res = await api(base + "aprovacoes/" + r.relId, { method: "POST", json: { decisao, obs: motivo.value } });
+          r.aprovacao = res.aprovacao; desenharAprovacoes();
+        } catch (e) { msg.replaceChildren(el("div", { class: "erro" }, e.message)); }
+      };
+      return el("div", { style: "padding:12px 0;border-bottom:1px solid var(--linha)" },
+        el("div", { class: "linha-flex", style: "justify-content:space-between" },
+          el("div", {}, el("strong", {}, r.nome || r.quem), el("div", {}, (r.destino || "Viagem") + (r.estado ? " – " + r.estado : "") + " · " + dataBr(r.saida) + " a " + dataBr(r.retorno)),
+            el("div", { class: "dica" }, r.itens + " lançamentos · R$ " + reais(r.total) + " · enviado em " + new Date(r.enviado).toLocaleDateString("pt-BR")), seloAprovacao(r.aprovacao),
+            r.aprovacao && r.aprovacao.obs ? el("div", { class: "dica" }, "Motivo: " + r.aprovacao.obs) : null),
+          el("a", { class: "botao", href: base + "aprovacoes/" + r.relId + ".pdf", target: "_blank", rel: "noopener noreferrer" }, "Abrir PDF")),
+        el("div", { class: "linha-flex", style: "margin-top:8px" }, motivo,
+          el("button", { class: "verde", type: "button", onclick: () => decidir("aprovado") }, r.aprovacao && r.aprovacao.decisao === "aprovado" ? "Aprovado ✓" : "Aprovar"),
+          el("button", { type: "button", onclick: () => decidir("reprovado") }, "Não aprovar")),
+        msg);
+    }));
 }
 
 function desenhar(v) {
@@ -454,11 +502,13 @@ async function enviarRelatorio() {
 function desenharEnviados() {
   const l = estado.enviados || [];
   $("enviados").replaceChildren(...(l.length ? l.map(h => el("div", { class: "linha-flex", style: "justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--linha)" },
-    el("span", {}, (h.destino || "Viagem") + (h.estado ? " – " + h.estado : "") + " · " + dataBr(h.saida) + " a " + dataBr(h.retorno) + " · R$ " + reais(h.total)),
+    el("div", {}, el("div", {}, (h.destino || "Viagem") + (h.estado ? " – " + h.estado : "") + " · " + dataBr(h.saida) + " a " + dataBr(h.retorno) + " · R$ " + reais(h.total)),
+      seloAprovacao(h.aprovacao), h.aprovacao && h.aprovacao.obs ? el("div", { class: "dica" }, "Motivo: " + h.aprovacao.obs) : null),
     el("a", { class: "botao", href: base + "r/" + h.relId + ".pdf" }, "PDF"))) : [el("p", { class: "dica" }, "Nenhum ainda.")]));
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("verDecididos").addEventListener("change", desenharAprovacoes);
   for (const k of ["destino", "estado", "motivo", "quem", "saida", "retorno", "adiantado"]) $(k).addEventListener("change", () => salvarCabecalho(["destino", "estado", "motivo", "quem", "saida", "retorno", "adiantado"], "salvoCab"));
   $("destino").addEventListener("change", () => {
     const m = $("destino").value.trim().match(/^(.+?)[\\s,/-]+([A-Za-z]{2})$/);
@@ -531,7 +581,8 @@ function desenharLista() {
     el("td", { class: "num" }, r.itens),
     el("td", { class: "num" }, "R$ " + reais(r.total)),
     el("td", {}, r.importado ? el("span", { class: "selo importado" }, "Importado") : el("span", { class: "selo novo" }, "Novo"),
-      r.semCnpj ? el("span", { class: "selo falta", style: "margin-left:4px" }, r.semCnpj + " sem CNPJ") : null),
+      r.semCnpj ? el("span", { class: "selo falta", style: "margin-left:4px" }, r.semCnpj + " sem CNPJ") : null,
+      el("div", { style: "margin-top:4px" }, seloAprovacao(r.aprovacao))),
     el("td", {}, el("div", { class: "acoes" },
       el("a", { class: "botao principal", href: "/api/admin/planilha.xls?ids=" + r.relId }, "Excel"),
       el("a", { class: "botao", href: "/api/admin/r/" + r.relId + ".pdf" }, "PDF"),
@@ -591,9 +642,10 @@ function formViajante(v) {
   const campos = {};
   const grupo = el("select", {}, ...(dados.grupos || ["Diretores", "Supervisores"]).map(g => el("option", { value: g, selected: g === (v.grupo || "Supervisores") }, g)));
   const diretoria = el("select", {}, el("option", { value: "" }, "—"), ...(dados.diretorias || []).map(d => el("option", { value: d, selected: d === v.diretoria }, d)));
+  const aprova = el("input", { type: "checkbox", checked: !!v.aprovador, style: "width:auto" });
   const msg = el("div");
   const salvar = async () => {
-    const json = { grupo: grupo.value, diretoria: diretoria.value }; for (const k in campos) json[k] = campos[k].value;
+    const json = { grupo: grupo.value, diretoria: diretoria.value, aprovador: aprova.checked }; for (const k in campos) json[k] = campos[k].value;
     try {
       const r = await api("/api/admin/viajante" + (v.id ? "/" + v.id : ""), { method: v.id ? "PUT" : "POST", json });
       dados.viajantes = r.viajantes; dados.config = await api("/api/admin/config");
@@ -611,6 +663,7 @@ function formViajante(v) {
       campo("WhatsApp (opcional)", "telefone", { placeholder: "65 99999-0000", inputMode: "tel" }),
       campo("Vistos: nome de quem aprova", "visto_nome", { placeholder: "Pr. Joel Moreira dos Santos" }),
       campo("Vistos: cargo", "visto_cargo", { placeholder: "Diretor Nacional de Missões" })),
+    el("label", { class: "linha-flex", style: "margin-top:10px;color:inherit" }, aprova, "Aprova relatórios (vê os relatórios enviados por todos e dá a aprovação)"),
     el("div", { class: "acoes", style: "margin-top:10px" }, el("button", { class: "principal", type: "button", onclick: salvar }, v.id ? "Salvar" : "Cadastrar")),
     msg);
 }
@@ -648,7 +701,7 @@ function desenharViajantes() {
     const supervisor = v.diretoria && !/Diretor/.test(v.grupo);
     const cartao = el("div", { style: "padding:10px 0;border-bottom:1px solid var(--linha)" + (supervisor ? ";padding-left:18px" : "") },
       el("div", { class: "linha-flex", style: "justify-content:space-between" },
-        el("div", {}, el("strong", {}, v.nome), " ", el("span", { class: "selo" }, v.grupo), el("div", { class: "link" }, url)),
+        el("div", {}, el("strong", {}, v.nome), " ", el("span", { class: "selo" }, v.grupo), v.aprovador ? el("span", { class: "selo aprovado", style: "margin-left:4px" }, "Aprovador") : null, el("div", { class: "link" }, url)),
         el("div", { class: "acoes" },
           el("button", { class: "principal", type: "button", onclick: e => copiar(url, e.target) }, "Copiar link"),
           v.origem === "painel" ? el("button", { type: "button", onclick: () => { edicao.classList.toggle("escondido"); if (!edicao.firstChild) edicao.append(formViajante(v)); } }, "Editar") : null,
@@ -674,6 +727,7 @@ async function abrir(id) {
   caixa.replaceChildren(
     el("div", { class: "linha-flex", style: "justify-content:space-between" }, el("h2", { style: "margin:0" }, (r.destino || "") + (r.estado ? " – " + r.estado : "") + " · " + (r.nome || r.quem)),
       el("button", { type: "button", onclick: () => caixa.classList.add("escondido") }, "Fechar")),
+    el("div", {}, seloAprovacao(r.aprovacao), r.aprovacao && r.aprovacao.obs ? el("span", { class: "dica" }, " Motivo: " + r.aprovacao.obs) : null),
     el("p", { class: "dica" }, r.motivo + " · " + dataBr(r.saida) + " a " + dataBr(r.retorno) + " · " + r.quem + " · Total R$ " + reais(r.total) + (r.adiantado ? " · adiantado R$ " + reais(r.adiantado) : "")),
     el("div", { class: "grade", style: "margin:10px 0" },
       el("div", {}, el("label", { for: "cat" }, "Categoria"), el("input", { id: "cat", value: r.categoria, placeholder: r.categoriaPadrao, list: "listaCat" }),

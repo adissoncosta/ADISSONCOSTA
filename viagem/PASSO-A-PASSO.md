@@ -83,6 +83,22 @@ Outras ações:
 
 > **Cuidado:** como o CPF aparece em notas fiscais e cadastros, quem souber o CPF de um pastor consegue entrar no relatório dele. Os relatórios passam sempre pela sua conferência no painel antes de ir para o sistema financeiro. Depois de 10 CPFs errados, o site bloqueia aquele aparelho por 15 minutos.
 
+## Parte 4b — Aprovação dos relatórios (Pr. Joel)
+
+Quem tem a opção **Aprova relatórios** marcada vê, no site, os relatórios enviados por **todos** os pastores e dá a aprovação.
+
+1. No painel, cartão **Pastores**, clique em **+ Cadastrar pastor** (ou em **Editar**, se ele já estiver cadastrado).
+2. Preencha: nome **Pr. Joel Moreira dos Santos**, cargo (ex.: *Diretor Nacional de Missões*, como deve sair nos vistos), grupo **Diretores** e o **CPF** dele.
+3. Marque **Aprova relatórios** e clique em **Cadastrar**. Aparece o selo **Aprovador** ao lado do nome.
+
+O Pr. Joel entra no mesmo endereço do site, com o CPF dele. No alto da página aparece **Relatórios para aprovar**:
+- **Abrir PDF**: o relatório completo, com as fotos das notas.
+- **Aprovar**: o relatório fica *Aprovado*, e o PDF passa a sair com o bloco **VISTOS** preenchido com o nome dele, o cargo e a data da aprovação. Se o Google Drive estiver ligado, uma cópia "… - aprovado.pdf" vai para a pasta.
+- **Não aprovar**: precisa escrever o motivo. O pastor vê o motivo na lista "Relatórios enviados" e você vê no painel.
+- Ele pode mudar a decisão depois (ex.: aprovar depois que o pastor corrigir).
+
+No painel, cada relatório mostra o selo **Aguardando aprovação**, **Aprovado** ou **Não aprovado** (com o motivo em *Detalhes*). A aprovação não bloqueia o Excel: confira o selo antes de importar.
+
 ## Parte 5 — Arquivar no Google Drive (opcional, 15 minutos)
 
 Com isso, cada nota recebida e cada relatório enviado vão sozinhos para o seu Drive, em
