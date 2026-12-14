@@ -138,9 +138,17 @@ Financeiro ── /admin, /api/admin/… (senha) ────┘               �
 
 ## Configurar (uma vez)
 
+**Caminho curto:** no GitHub crie só o segredo `VIAGEM_ADMIN_SENHA` (os do Cloudflare já existem) e rode a publicação (passo 4). Depois, no painel `/admin`, o cartão **Primeiros passos** pede o resto:
+
+1. **Chave do Claude**: cole a chave (passo 1). O painel testa antes de salvar e nunca mostra a chave de volta, só os 4 últimos caracteres.
+2. **Pastores**: em *Pastores (viajantes)* → *+ Cadastrar pastor*: nome, cargo, grupo (Diretores, Supervisores ou Missionários), WhatsApp e quem dá o visto. Cada um ganha um link pessoal (*Copiar link*). *Novo link* invalida o antigo; *Remover* corta o acesso.
+3. **Google Drive**: cole o ID do cliente e a chave secreta (passo 6) e clique em *Conectar Google Drive*.
+
+Os segredos do GitHub, se existirem, valem mais que o painel (e o painel não os troca). Os passos abaixo descrevem também o caminho só por segredos.
+
 ### 1. Claude (leitura dos comprovantes)
 
-Crie uma chave de API em https://platform.claude.com (*API Keys*). Ela vira o segredo `ANTHROPIC_API_KEY`. Cada comprovante lido é uma chamada ao modelo `claude-opus-5-5`; para gastar menos, troque `MODELO` em `leitor.js` por `claude-sonnet-5-5` ou `claude-haiku-5-5`.
+Crie uma chave de API em https://platform.claude.com (*API Keys*). Cole no painel (*Primeiros passos*) ou crie o segredo `ANTHROPIC_API_KEY`. Cada comprovante lido é uma chamada ao modelo `claude-opus-5-5`; para gastar menos, troque `MODELO` em `leitor.js` por `claude-sonnet-5-5` ou `claude-haiku-5-5`.
 
 ### 2. Green API (WhatsApp, opcional)
 
@@ -150,7 +158,7 @@ Sem a Green API o site funciona normalmente; pule este passo e o 5. Pode ser a m
 
 ### 3. Viajantes autorizados (`VIAGEM_VIAJANTES`)
 
-JSON com quem pode usar e o que sai nas assinaturas do relatório:
+Mais simples: cadastre no painel (*Pastores (viajantes)*). Os do painel somam-se aos do segredo. Ou use o segredo, um JSON com quem pode usar e o que sai nas assinaturas do relatório:
 
 ```json
 [
@@ -190,17 +198,17 @@ Em *Settings → Secrets and variables → Actions → New repository secret*, c
 | Segredo | Valor |
 |---|---|
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Os mesmos do servidor de preços (README principal) |
-| `ANTHROPIC_API_KEY` | Chave do passo 1 |
+| `ANTHROPIC_API_KEY` | Opcional (pode ir pelo painel): chave do passo 1 |
 | `VIAGEM_ADMIN_SENHA` | A senha do painel do financeiro (pelo menos 12 caracteres). Só você deve saber |
 | `VIAGEM_WEBHOOK_TOKEN` | Opcional. Se não existir, a primeira publicação gera um aleatório e guarda no Cloudflare. Assina os links dos viajantes, o login do painel e os links dos PDFs, e protege o webhook. Trocar ele troca todos os links |
 | `GREENAPI_INSTANCE`, `GREENAPI_TOKEN`, `GREENAPI_URL` | Opcional: dados da instância da Green API |
 | `VIAGEM_GOOGLE_CLIENT_ID`, `VIAGEM_GOOGLE_CLIENT_SECRET` | Opcional: cliente OAuth do Google para o arquivo no Drive (passo 6) |
 | `VIAGEM_ADMIN_WHATSAPP` | Opcional: seu WhatsApp, para receber um aviso a cada relatório enviado |
-| `VIAGEM_VIAJANTES` | O JSON do passo 3 |
+| `VIAGEM_VIAJANTES` | Opcional (pode ir pelo painel): o JSON do passo 3 |
 
-Rode *Actions → Relatório de viagem → Run workflow*. O resumo mostra o endereço (ex.: `https://relatorio-viagem.SEU-USUARIO.workers.dev`). Abrindo esse endereço, `faltam` deve aparecer vazio.
+Rode *Actions → Relatório de viagem → Run workflow*. O resumo mostra o endereço (ex.: `https://relatorio-viagem.SEU-USUARIO.workers.dev`).
 
-Depois abra `https://relatorio-viagem.SEU-USUARIO.workers.dev/admin`, entre com a senha e, em *Links dos viajantes*, copie o link de cada pastor e mande para ele (ele pode salvar na tela inicial do celular).
+Depois abra `https://relatorio-viagem.SEU-USUARIO.workers.dev/admin`, entre com a senha e, em *Pastores (viajantes)*, copie o link de cada pastor e mande para ele (ele pode salvar na tela inicial do celular).
 
 Sem o GitHub: `cd viagem && npm install && npx wrangler deploy`, depois `npx wrangler secret put NOME` para `ANTHROPIC_API_KEY`, `WEBHOOK_TOKEN`, `ADMIN_SENHA` e `VIAJANTES` (e, se usar WhatsApp, `GREENAPI_INSTANCE`, `GREENAPI_TOKEN`, `GREENAPI_URL` e `ADMIN_WHATSAPP`).
 
@@ -220,8 +228,8 @@ Uma vez só, no Google Cloud (com a conta Google onde os arquivos devem ficar):
 1. Abra https://console.cloud.google.com, crie um projeto (ex.: *Relatório de Viagem*).
 2. *APIs e serviços → Biblioteca*: ative a **Google Drive API**.
 3. *APIs e serviços → Tela de consentimento OAuth* (Google Auth Platform): tipo **Externo**, nome do app, seu e-mail. Em *Público-alvo*, clique em **Publicar app** (em produção). Com o app em "Teste" o Google corta o acesso a cada 7 dias. Como o sistema só pede a permissão `drive.file`, não precisa de verificação do Google.
-4. *Clientes → Criar cliente*: tipo **Aplicativo da Web**. Em *URIs de redirecionamento autorizados*, coloque `https://relatorio-viagem.SEU-USUARIO.workers.dev/api/admin/google/retorno` (o resumo da publicação mostra o endereço certo).
-5. Copie o *ID do cliente* e a *Chave secreta* para os segredos `VIAGEM_GOOGLE_CLIENT_ID` e `VIAGEM_GOOGLE_CLIENT_SECRET` do GitHub e rode a publicação de novo.
+4. *Clientes → Criar cliente*: tipo **Aplicativo da Web**. Em *Origens JavaScript autorizadas* e *URIs de redirecionamento autorizados*, cole os endereços que o painel mostra (com botão *Copiar*); o de redirecionamento é `https://relatorio-viagem.SEU-USUARIO.workers.dev/api/admin/google/retorno`.
+5. Copie o *ID do cliente* e a *Chave secreta* para o painel (*Primeiros passos*, passo 3) e salve. Ou, pelo GitHub, para os segredos `VIAGEM_GOOGLE_CLIENT_ID` e `VIAGEM_GOOGLE_CLIENT_SECRET`, e publique de novo.
 6. No painel (`/admin`), cartão **Google Drive → Conectar Google Drive**, entre com a sua conta e autorize. Pronto: as próximas notas já vão para o Drive. (O Google pode mostrar "app não verificado"; é o seu próprio app: *Avançado → Acessar*.)
 
 ## Segurança e privacidade

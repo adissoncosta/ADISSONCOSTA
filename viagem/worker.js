@@ -9,7 +9,7 @@
 // O webhook exige o segredo WEBHOOK_TOKEN no cabeçalho Authorization (Bearer) ou em ?token=.
 import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
-import { receberMensagem, gerarPdf, lerArquivo, viajantes } from "./relatorio.js";
+import { receberMensagem, gerarPdf, lerArquivo, K } from "./relatorio.js";
 import { atenderSite, processarFila } from "./site.js";
 import { processarDrive } from "./drive.js";
 import { assinar } from "./cripto.js";
@@ -25,11 +25,22 @@ async function baixar(url) {
 }
 
 export class Relatorios extends DurableObject {
-  ctxRelatorio(base) {
-    const env = this.env;
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  // Configuração = segredos do Cloudflare (GitHub) + o que o administrador preencheu no painel.
+  // Os segredos do Cloudflare têm prioridade; os viajantes das duas origens são somados.
+  async ctxRelatorio(base) {
+    const painel = (await this.ctx.storage.get(K.config)) || {};
+    const base_ = Object.fromEntries(Object.entries(this.env).filter(([, v]) => v !== undefined && v !== ""));
+    const env = { ...painel, ...base_, VIAJANTES_PAINEL: (await this.ctx.storage.get(K.viajantesPainel)) || [] };
+    let client = null;
+    const claude = () => {
+      if (!env.ANTHROPIC_API_KEY) throw new Error("Falta a chave do Claude: configure no painel do financeiro.");
+      return client ||= new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    };
     return {
       env,
+      envBase: this.env,
+      // confere uma chave do Claude antes de guardar (lista um modelo, não gasta nada)
+      testarClaude: async chave => { await new Anthropic({ apiKey: chave, maxRetries: 0 }).models.list({ limit: 1 }); },
       store: {
         get: k => this.ctx.storage.get(k),
         put: (k, v) => this.ctx.storage.put(k, v),
@@ -39,7 +50,7 @@ export class Relatorios extends DurableObject {
         texto: (tel, msg) => wa.enviarTexto(env, tel, msg),
         arquivo: (tel, url, nome, legenda) => wa.enviarArquivo(env, tel, url, nome, legenda),
       },
-      ia: { ler: args => lerComprovante(client, args) },
+      ia: { ler: args => lerComprovante(claude(), args) },
       baixar,
       link: async (tipo, id) => `${base}/${tipo}/${id}${tipo === "r" ? ".pdf" : ""}?t=${await assinar(env.WEBHOOK_TOKEN, tipo + ":" + id)}`,
       agora: () => Date.now(),
@@ -51,14 +62,14 @@ export class Relatorios extends DurableObject {
   }
   // lê as fotos que o site enfileirou e faz os lançamentos
   async alarm() {
-    const ctx = this.ctxRelatorio("");
+    const ctx = await this.ctxRelatorio("");
     await processarFila(ctx);
     await processarDrive(ctx, { gerarPdf: id => gerarPdf(this.ctx.storage, id), lerArquivo: id => lerArquivo(this.ctx.storage, id) });
   }
-  mensagem(msg, base) { return receberMensagem(this.ctxRelatorio(base), msg); }
+  async mensagem(msg, base) { return receberMensagem(await this.ctxRelatorio(base), msg); }
   // site do viajante e painel do financeiro
   async fetch(req) {
-    const r = await atenderSite(this.ctxRelatorio(new URL(req.url).origin), req);
+    const r = await atenderSite(await this.ctxRelatorio(new URL(req.url).origin), req);
     return r || new Response("Não encontrado", { status: 404 });
   }
   async pdf(id) {
@@ -85,10 +96,9 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname === "/") {
-      const faltam = ["ANTHROPIC_API_KEY", "WEBHOOK_TOKEN", "ADMIN_SENHA", "VIAJANTES"].filter(k => !env[k]);
-      let qtd = 0;
-      try { qtd = viajantes(env).length; } catch { faltam.push("VIAJANTES válido"); }
-      return json({ servico: "Relatório de Despesas de Viagem", viajantes: qtd, whatsapp: !!(env.GREENAPI_INSTANCE && env.GREENAPI_TOKEN), faltam });
+      // a chave do Claude, os viajantes e o Google podem estar no painel: o painel mostra o que falta
+      const faltam = ["WEBHOOK_TOKEN", "ADMIN_SENHA"].filter(k => !env[k]);
+      return json({ servico: "Relatório de Despesas de Viagem", painel: url.origin + "/admin", whatsapp: !!(env.GREENAPI_INSTANCE && env.GREENAPI_TOKEN), faltam });
     }
     if (/^\/(v\/|admin\/?$|api\/(v|admin)\/|estilo\.css$|viajante\.js$|admin\.js$)/.test(url.pathname)) return relatorios(env).fetch(req);
     const arq = url.pathname.match(/^\/(r|a)\/([a-f0-9]{16})(?:\.pdf)?$/);

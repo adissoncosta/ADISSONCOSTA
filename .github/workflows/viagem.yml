@@ -1,7 +1,8 @@
 # Publica o Relatório de Despesas de Viagem (viagem/: site, painel do financeiro e WhatsApp) no Cloudflare Workers.
 # Segredos do repositório (Settings → Secrets and variables → Actions), veja viagem/README.md:
-#   obrigatórios: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ANTHROPIC_API_KEY, VIAGEM_ADMIN_SENHA e
-#                 VIAGEM_VIAJANTES (JSON com os viajantes)
+#   obrigatórios: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID e VIAGEM_ADMIN_SENHA (senha do painel, 12+ caracteres)
+#   a chave do Claude, os pastores e o Google podem ser cadastrados no próprio painel (/admin); se preferir,
+#   use os segredos ANTHROPIC_API_KEY e VIAGEM_VIAJANTES (JSON), que têm prioridade
 #   VIAGEM_WEBHOOK_TOKEN é opcional: sem ele, a primeira publicação gera um aleatório e o guarda no Cloudflare
 #   opcionais (WhatsApp): GREENAPI_INSTANCE, GREENAPI_TOKEN, GREENAPI_URL e VIAGEM_ADMIN_WHATSAPP
 #   opcionais (Google Drive): VIAGEM_GOOGLE_CLIENT_ID e VIAGEM_GOOGLE_CLIENT_SECRET
@@ -49,7 +50,7 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.VIAGEM_GOOGLE_CLIENT_SECRET }}
         run: |
           node -e '
-            const obrig = ["CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","ANTHROPIC_API_KEY","ADMIN_SENHA","VIAJANTES"];
+            const obrig = ["CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","ADMIN_SENHA"];
             const faltam = obrig.filter(n => !process.env[n]);
             if (process.env.ADMIN_SENHA && process.env.ADMIN_SENHA.length < 12) faltam.push("VIAGEM_ADMIN_SENHA (use pelo menos 12 caracteres)");
             const fs = require("fs");

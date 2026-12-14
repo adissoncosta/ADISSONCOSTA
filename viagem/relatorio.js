@@ -34,6 +34,8 @@ export const K = {
   enviados: "enviados",
   fila: "fila",                            // viajantes com fotos esperando a leitura (site)                    // índice de todos os relatórios enviados (painel do administrador)
   vistos: "vistos",
+  config: "config",                         // chave do Claude e cliente Google preenchidos no painel
+  viajantesPainel: "viajantes:painel",      // viajantes cadastrados no painel
 };
 
 // ---------- viajantes autorizados ----------
@@ -43,7 +45,8 @@ export function viajantes(env) {
   if (typeof lista === "string") {
     try { lista = JSON.parse(lista); } catch { throw new Error("VIAJANTES não é um JSON válido"); }
   }
-  return (Array.isArray(lista) ? lista : []).map(v => ({
+  const painel = Array.isArray(env.VIAJANTES_PAINEL) ? env.VIAJANTES_PAINEL.map(v => ({ ...v, painel: true })) : [];
+  return [...(Array.isArray(lista) ? lista : []), ...painel].map(v => ({
     ...v,
     telefones: (v.telefones || []).map(t => lerTelefone(t)).filter(Boolean),
   }));

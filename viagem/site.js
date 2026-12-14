@@ -45,7 +45,8 @@ const arquivo = (bytes, tipo, nome) => new Response(bytes, { headers: { ...SEGUR
 
 // ---------- viajante: link pessoal ----------
 
-export const chaveViajante = vj => (vj.telefones || []).map(t => lerTelefone(t)).find(Boolean) || "id:" + String(vj.id || vj.nome);
+// Cadastrados no painel: o link não muda se o telefone for trocado
+export const chaveViajante = vj => vj.painel ? "id:" + vj.id : (vj.telefones || []).map(t => lerTelefone(t)).find(Boolean) || "id:" + String(vj.id || vj.nome);
 
 export async function linkViajante(env, vj) {
   return (await assinar(segredo(env), `viajante:${chaveViajante(vj)}:${vj.versao_link || 1}`)).slice(0, 24);
@@ -357,16 +358,57 @@ async function rotaAdmin(ctx, req, resto) {
 
   if (m === "POST" && resto === "sair") return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
 
+  // ---- configuração pelo painel (os segredos do GitHub/Cloudflare, se existirem, têm prioridade) ----
+  if (m === "GET" && resto === "config") return json(await vistaConfig(ctx, req));
+  if (m === "PUT" && resto === "config") {
+    const c = await req.json().catch(() => ({}));
+    const conf = (await store.get(K.config)) || {};
+    const campos = { claude: "ANTHROPIC_API_KEY", googleId: "GOOGLE_CLIENT_ID", googleSegredo: "GOOGLE_CLIENT_SECRET" };
+    for (const [nome, chave] of Object.entries(campos)) {
+      if (!(nome in c)) continue;
+      const v = String(c[nome] ?? "").trim();
+      if (ctx.envBase?.[chave]) return erro("Este item já está nos segredos do GitHub e não pode ser trocado pelo painel.");
+      if (!v) { delete conf[chave]; continue; }
+      if (nome === "claude") {
+        if (!/^sk-ant-[\w-]{20,}$/.test(v)) return erro("A chave do Claude começa com sk-ant- (copie inteira em platform.claude.com → API Keys).");
+        if (ctx.testarClaude) { try { await ctx.testarClaude(v); } catch (e) { return erro("Essa chave do Claude não funcionou: " + String(e.message || e).slice(0, 160)); } }
+      }
+      if (nome === "googleId" && !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(v)) return erro("O ID do cliente do Google termina com .apps.googleusercontent.com.");
+      if (nome === "googleSegredo" && !/^[\w-]{10,100}$/.test(v)) return erro("Chave secreta do Google inválida.");
+      conf[chave] = v;
+    }
+    await store.put(K.config, conf);
+    for (const chave of Object.values(campos)) if (!ctx.envBase?.[chave]) { if (conf[chave]) ctx.env[chave] = conf[chave]; else delete ctx.env[chave]; }
+    return json(await vistaConfig(ctx, req));
+  }
+
+  // ---- viajantes cadastrados no painel ----
+  if ((m === "POST" && resto === "viajante") || ((r = resto.match(/^viajante\/([a-f0-9]{16})(\/novo-link)?$/)) && ["PUT", "DELETE", "POST"].includes(m))) {
+    const lista = (await store.get(K.viajantesPainel)) || [];
+    const i = r ? lista.findIndex(x => x.id === r[1]) : -1;
+    if (r && i < 0) return erro("Viajante não encontrado.", 404);
+    if (m === "DELETE") lista.splice(i, 1);
+    else if (r?.[2] === "/novo-link" && m === "POST") lista[i].versao_link = (lista[i].versao_link || 1) + 1;
+    else if (m === "POST" && r) return erro("Não encontrado.", 404);
+    else {
+      const c = await req.json().catch(() => ({}));
+      const vj = lerViajante(c, r ? lista[i] : { id: novoId() });
+      if (typeof vj === "string") return erro(vj);
+      if (r) lista[i] = vj; else lista.push(vj);
+    }
+    await store.put(K.viajantesPainel, lista);
+    ctx.env.VIAJANTES_PAINEL = lista;
+    return json({ viajantes: await listaViajantes(ctx) });
+  }
+
   if (m === "GET" && resto === "google/conectar") {
-    if (!driveConfigurado(ctx.env)) return erro("Falta configurar o Google (GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET).", 503);
+    if (!driveConfigurado(ctx.env)) return erro("Falta preencher o ID do cliente e a chave secreta do Google no painel.", 503);
     return new Response(null, { status: 302, headers: { ...SEGURANCA, Location: await urlConectar(ctx, new URL(req.url).origin) } });
   }
   if (m === "POST" && resto === "google/desconectar") { await desconectar(ctx); return json({ drive: await situacaoDrive(ctx) }); }
   if (m === "GET" && resto === "relatorios") {
     const lista = ((await store.get(K.enviados)) || []).slice().reverse();
-    const vjs = [];
-    for (const vj of viajantes(ctx.env)) vjs.push({ nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj) });
-    return json({ relatorios: lista, viajantes: vjs, categorias: CATEGORIAS, drive: await situacaoDrive(ctx) });
+    return json({ relatorios: lista, viajantes: await listaViajantes(ctx), categorias: CATEGORIAS, drive: await situacaoDrive(ctx), config: await vistaConfig(ctx, req) });
   }
   if ((r = resto.match(/^relatorio\/([a-f0-9]{16})$/))) {
     const rel = await store.get(K.relatorio(r[1]));
@@ -410,6 +452,51 @@ async function rotaAdmin(ctx, req, resto) {
     return a ? arquivo(a.bytes, a.mime, a.nome || "comprovante") : erro("Não encontrado.", 404);
   }
   return erro("Não encontrado.", 404);
+}
+
+// Grupo do viajante → categoria do plano de contas (e pasta no Google Drive)
+const GRUPOS = { Diretores: "VIAGENS E ESTADIAS DE DIRETORES", Supervisores: "VIAGENS E ESTADIAS DE SUPERVISORES", "Missionários": "VIAGENS E ESTADIAS DE MISSIONÁRIOS" };
+const grupoDoViajante = vj => Object.keys(GRUPOS).find(g => GRUPOS[g] === vj.financeiro?.categoria)
+  || (/MISSION/.test(categoriaPadrao({ financeiro: vj.financeiro || {}, assinatura: { cargo: vj.cargo || "" } })) ? "Missionários"
+    : /DIRETOR/.test(categoriaPadrao({ financeiro: vj.financeiro || {}, assinatura: { cargo: vj.cargo || "" } })) ? "Diretores" : "Supervisores");
+
+function lerViajante(c, antes) {
+  const t = (k, n = 120) => String(c[k] ?? antes[k] ?? "").trim().slice(0, n);
+  const nome = t("nome");
+  if (nome.length < 3) return "Escreva o nome do pastor, como deve sair na assinatura (ex.: Pr. Elias Torres Rosa).";
+  const grupo = String(c.grupo || grupoDoViajante(antes) || "");
+  if (!GRUPOS[grupo]) return "Escolha Diretores, Supervisores ou Missionários.";
+  let telefones = antes.telefones || [];
+  if ("telefone" in c) {
+    const tx = String(c.telefone || "").trim();
+    if (!tx) telefones = [];
+    else { const tel = lerTelefone(tx); if (!tel) return "Telefone inválido. Use DDD + número, ex.: 65 99999-0000."; telefones = [tel]; }
+  }
+  return { id: antes.id, versao_link: antes.versao_link || 1, nome, cargo: t("cargo"), quem: t("quem", 200), visto_nome: t("visto_nome"), visto_cargo: t("visto_cargo"),
+    telefones, financeiro: { ...(antes.financeiro || {}), categoria: GRUPOS[grupo] } };
+}
+
+async function listaViajantes(ctx) {
+  const vjs = [];
+  for (const vj of viajantes(ctx.env)) vjs.push({
+    nome: vj.nome, link: "/v/" + await linkViajante(ctx.env, vj), origem: vj.painel ? "painel" : "github",
+    ...(vj.painel ? { id: vj.id, cargo: vj.cargo || "", quem: vj.quem || "", visto_nome: vj.visto_nome || "", visto_cargo: vj.visto_cargo || "", telefone: vj.telefones[0] || "" } : {}),
+    grupo: grupoDoViajante(vj),
+  });
+  return vjs;
+}
+
+// O que o painel mostra da configuração (nunca o valor das chaves)
+async function vistaConfig(ctx, req) {
+  const conf = (await ctx.store.get(K.config)) || {};
+  const origem = k => ctx.envBase?.[k] ? "github" : conf[k] ? "painel" : null;
+  const claude = ctx.env.ANTHROPIC_API_KEY || "";
+  return {
+    claude: { origem: origem("ANTHROPIC_API_KEY"), final: claude ? "…" + claude.slice(-4) : "" },
+    google: { origem: origem("GOOGLE_CLIENT_ID"), clienteId: ctx.env.GOOGLE_CLIENT_ID || "", segredo: !!ctx.env.GOOGLE_CLIENT_SECRET,
+      redirecionamento: new URL(req.url).origin + "/api/admin/google/retorno", origemJs: new URL(req.url).origin },
+    viajantes: viajantes(ctx.env).length,
+  };
 }
 
 function vistaAdmin(rel) {

@@ -142,6 +142,8 @@ export const PAGINA_ADMIN = cabecalhoHtml("Painel do financeiro – Relatórios 
   </section>
 
   <div id="painel" class="escondido">
+    <section class="cartao" id="config"></section>
+
     <section class="cartao">
       <div class="linha-flex" style="justify-content:space-between;margin-bottom:10px">
         <h2 style="margin:0">Relatórios enviados</h2>
@@ -164,10 +166,11 @@ export const PAGINA_ADMIN = cabecalhoHtml("Painel do financeiro – Relatórios 
       <div id="drive"></div>
     </section>
 
-    <section class="cartao">
-      <h2>Links dos viajantes</h2>
-      <p class="dica" style="margin-top:0">Cada viajante tem um link pessoal para enviar os relatórios. Mande o link para ele pelo WhatsApp. Para trocar um link (se vazou), aumente <code>versao_link</code> do viajante na configuração.</p>
+    <section class="cartao" id="cartaoViajantes">
+      <h2>Pastores (viajantes)</h2>
+      <p class="dica" style="margin-top:0">Cada pastor tem um link pessoal para enviar os relatórios: toque em <strong>Copiar link</strong> e mande para ele pelo WhatsApp. Se um link vazar, use <strong>Novo link</strong> (o antigo para de funcionar).</p>
       <div id="viajantes"></div>
+      <details id="novoViajante" style="margin-top:12px"><summary>+ Cadastrar pastor</summary><div id="formViajante" style="margin-top:10px"></div></details>
     </section>
   </div>
 </main>
@@ -439,7 +442,7 @@ async function iniciar() {
   $("login").classList.add("escondido");
   $("painel").classList.remove("escondido");
   $("sair").classList.remove("escondido");
-  desenharLista(); desenharViajantes(); desenharDrive();
+  desenharConfig(); desenharLista(); desenharViajantes(); desenharDrive();
 }
 
 function desenharDrive() {
@@ -450,7 +453,7 @@ function desenharDrive() {
   if (volta) history.replaceState(null, "", "/admin");
   const explica = el("p", { class: "dica" }, "Cada nota recebida e o PDF de cada relatório enviado são guardados em ",
     el("strong", {}, "Relatórios de Viagem / Diretores ou Supervisores / nome do pastor / viagem"), ".");
-  if (!d.configurado) return caixa.replaceChildren(explica, el("div", { class: "aviso" }, "Falta configurar o acesso ao Google (segredos VIAGEM_GOOGLE_CLIENT_ID e VIAGEM_GOOGLE_CLIENT_SECRET). Veja o README."));
+  if (!d.configurado) return caixa.replaceChildren(msg || "", explica, el("div", { class: "aviso" }, "Primeiro preencha o cliente do Google no passo 3 da Configuração (no alto da página)."));
   const erros = (d.erros || []).slice(-3).reverse();
   caixa.replaceChildren(msg || "", explica,
     d.conectado
@@ -496,12 +499,102 @@ function desenharLista() {
   $("todos").checked = false; atualizarSel();
 }
 
+function copiar(texto, botao) {
+  navigator.clipboard.writeText(texto).then(() => { const t = botao.textContent; botao.textContent = "Copiado!"; setTimeout(() => botao.textContent = t, 1500); });
+}
+
+// ---------- configuração (primeiros passos) ----------
+function desenharConfig() {
+  const c = dados.config, caixa = $("config");
+  const claudeOk = !!c.claude.origem, pastoresOk = c.viajantes > 0, googleOk = !!(c.google.clienteId && c.google.segredo);
+  const passo = (ok, titulo, ...conteudo) => el("div", { class: "item" + (ok ? "" : " alerta") }, el("strong", {}, (ok ? "✅ " : "⬜ ") + titulo), ...conteudo);
+  const msg = el("div");
+  const salvar = async (json, botao) => {
+    botao.disabled = true; msg.replaceChildren(el("p", { class: "dica" }, "Salvando…"));
+    try { dados.config = await api("/api/admin/config", { method: "PUT", json }); dados.drive = (await api("/api/admin/relatorios")).drive; desenharConfig(); desenharDrive(); }
+    catch (e) { msg.replaceChildren(el("div", { class: "erro" }, e.message)); botao.disabled = false; }
+  };
+  const chave = el("input", { type: "password", autocomplete: "off", placeholder: "sk-ant-…" });
+  const bChave = el("button", { class: "principal", type: "button", onclick: e => salvar({ claude: chave.value }, e.target) }, "Salvar chave");
+  const gId = el("input", { value: c.google.origem === "painel" ? c.google.clienteId : "", placeholder: "….apps.googleusercontent.com" });
+  const gSeg = el("input", { type: "password", autocomplete: "off", placeholder: c.google.segredo ? "(guardada — preencha só para trocar)" : "GOCSPX-…" });
+  const bGoogle = el("button", { class: "principal", type: "button", onclick: e => salvar(Object.assign({ googleId: gId.value }, gSeg.value ? { googleSegredo: gSeg.value } : {}), e.target) }, "Salvar cliente do Google");
+  const copiavel = (rotulo, valor) => el("div", { class: "linha-flex", style: "margin:6px 0" }, el("span", { class: "dica" }, rotulo), el("code", { class: "link" }, valor),
+    el("button", { type: "button", onclick: e => copiar(valor, e.target) }, "Copiar"));
+  const tudo = claudeOk && pastoresOk;
+  caixa.replaceChildren(
+    el("details", tudo && googleOk ? {} : { open: true },
+      el("summary", {}, el("strong", {}, !tudo ? "Primeiros passos: configure o sistema" : googleOk ? "Configuração ✓" : "Configuração ✓ (falta só o Google Drive, opcional)")),
+      el("div", { style: "margin-top:10px" },
+        passo(claudeOk, "1. Chave do Claude (lê as notas)",
+          c.claude.origem === "github" ? el("p", { class: "dica" }, "Está nos segredos do GitHub.")
+          : el("div", {}, el("p", { class: "dica" }, claudeOk ? "Guardada (" + c.claude.final + "). Para trocar, cole outra." : "Crie em platform.claude.com → API Keys → Create Key e cole aqui. Ela é testada antes de ser guardada e nunca aparece de novo."),
+              el("div", { class: "linha-flex" }, chave, bChave))),
+        passo(pastoresOk, "2. Pastores", el("p", { class: "dica" }, pastoresOk ? c.viajantes + " cadastrado(s). Copie o link de cada um no cartão Pastores, mais abaixo." : "Cadastre cada diretor e supervisor no cartão Pastores, mais abaixo, e mande o link para ele.")),
+        passo(googleOk, "3. Google Drive (opcional): cliente do Google",
+          c.google.origem === "github" ? el("p", { class: "dica" }, "Está nos segredos do GitHub. Agora toque em Conectar Google Drive, mais abaixo.")
+          : el("div", {},
+              el("p", { class: "dica" }, "No Google Cloud, em Clientes → Criar cliente → Aplicativo da Web, preencha:"),
+              copiavel("Origem JavaScript autorizada:", c.google.origemJs),
+              copiavel("URI de redirecionamento autorizado:", c.google.redirecionamento),
+              el("p", { class: "dica" }, "Depois copie o ID do cliente e a chave secreta para cá:"),
+              el("div", { class: "grade" }, el("div", {}, el("label", {}, "ID do cliente"), gId), el("div", {}, el("label", {}, "Chave secreta do cliente"), gSeg)),
+              el("div", { style: "margin-top:8px" }, bGoogle),
+              googleOk ? el("p", { class: "dica" }, "Pronto. Agora toque em Conectar Google Drive, mais abaixo.") : null)),
+        msg)));
+}
+
+// ---------- pastores ----------
+const GRUPOS = ["Diretores", "Supervisores", "Missionários"];
+function formViajante(v) {
+  v = v || {};
+  const campo = (rotulo, nome, attrs) => { const i = el("input", Object.assign({ value: v[nome] || "" }, attrs || {})); campos[nome] = i; return el("div", { class: (attrs && attrs.inteira) ? "inteira" : "" }, el("label", {}, rotulo), i); };
+  const campos = {};
+  const grupo = el("select", {}, ...GRUPOS.map(g => el("option", { value: g, selected: g === (v.grupo || "Supervisores") }, g)));
+  const msg = el("div");
+  const salvar = async () => {
+    const json = { grupo: grupo.value }; for (const k in campos) json[k] = campos[k].value;
+    try {
+      const r = await api("/api/admin/viajante" + (v.id ? "/" + v.id : ""), { method: v.id ? "PUT" : "POST", json });
+      dados.viajantes = r.viajantes; dados.config = await api("/api/admin/config");
+      desenharViajantes(); desenharConfig(); $("novoViajante").open = false;
+    } catch (e) { msg.replaceChildren(el("div", { class: "erro" }, e.message)); }
+  };
+  return el("div", {},
+    el("div", { class: "grade" },
+      campo("Nome (como sai na assinatura)", "nome", { placeholder: "Pr. Elias Torres Rosa", inteira: true }),
+      el("div", {}, el("label", {}, "Grupo (categoria e pasta no Drive)"), grupo),
+      campo("Cargo", "cargo", { placeholder: "Diretor de Missões Sul, Sudeste e Centro Oeste" }),
+      campo("Quem viaja (sugestão)", "quem", { placeholder: "Pr. Elias Torres Rosa e Esposa" }),
+      campo("WhatsApp (opcional)", "telefone", { placeholder: "65 99999-0000", inputMode: "tel" }),
+      campo("Vistos: nome de quem aprova", "visto_nome", { placeholder: "Pr. Joel Moreira dos Santos" }),
+      campo("Vistos: cargo", "visto_cargo", { placeholder: "Diretor Nacional de Missões" })),
+    el("div", { class: "acoes", style: "margin-top:10px" }, el("button", { class: "principal", type: "button", onclick: salvar }, v.id ? "Salvar" : "Cadastrar")),
+    msg);
+}
+async function acaoViajante(v, acao) {
+  if (acao === "apagar" && !confirm("Remover " + v.nome + "? O link dele para de funcionar. Os relatórios já enviados continuam no painel.")) return;
+  if (acao === "link" && !confirm("Gerar um novo link para " + v.nome + "? O link antigo para de funcionar.")) return;
+  try {
+    const r = await api("/api/admin/viajante/" + v.id + (acao === "link" ? "/novo-link" : ""), { method: acao === "link" ? "POST" : "DELETE" });
+    dados.viajantes = r.viajantes; dados.config = await api("/api/admin/config"); desenharViajantes(); desenharConfig();
+  } catch (e) { mostrarFalha(e.message); }
+}
 function desenharViajantes() {
+  $("formViajante").replaceChildren(formViajante());
+  if (!dados.viajantes.length) { $("viajantes").replaceChildren(el("p", { class: "dica" }, "Nenhum pastor cadastrado ainda.")); $("novoViajante").open = true; return; }
   $("viajantes").replaceChildren(...dados.viajantes.map(v => {
     const url = location.origin + v.link;
-    return el("div", { class: "linha-flex", style: "justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--linha)" },
-      el("div", {}, el("strong", {}, v.nome), el("div", { class: "link" }, url)),
-      el("button", { type: "button", onclick: async e => { await navigator.clipboard.writeText(url); e.target.textContent = "Copiado!"; setTimeout(() => e.target.textContent = "Copiar link", 1500); } }, "Copiar link"));
+    const edicao = el("div", { class: "escondido", style: "margin-top:10px" });
+    return el("div", { style: "padding:10px 0;border-bottom:1px solid var(--linha)" },
+      el("div", { class: "linha-flex", style: "justify-content:space-between" },
+        el("div", {}, el("strong", {}, v.nome), " ", el("span", { class: "selo" }, v.grupo), el("div", { class: "link" }, url)),
+        el("div", { class: "acoes" },
+          el("button", { class: "principal", type: "button", onclick: e => copiar(url, e.target) }, "Copiar link"),
+          v.origem === "painel" ? el("button", { type: "button", onclick: () => { edicao.classList.toggle("escondido"); if (!edicao.firstChild) edicao.append(formViajante(v)); } }, "Editar") : null,
+          v.origem === "painel" ? el("button", { type: "button", onclick: () => acaoViajante(v, "link") }, "Novo link") : null,
+          v.origem === "painel" ? el("button", { class: "perigo", type: "button", onclick: () => acaoViajante(v, "apagar") }, "Remover") : el("span", { class: "dica" }, "(segredo do GitHub)"))),
+      edicao);
   }));
 }
 

@@ -240,6 +240,51 @@ j = await corpo(await req("/api/admin/relatorio/" + relId + "/importado", { meth
 j = await corpo(await req("/api/admin/relatorios", { cookie: ck }));
 assert(j.relatorios[0].importado === agora, "mark as imported");
 
+// ---- configuração e pastores pelo painel ----
+ctx.envBase = { ...env };
+ctx.testarClaude = async k => { if (k.endsWith("ruim-ruim-ruim")) throw new Error("401 invalid x-api-key"); };
+j = await corpo(await req("/api/admin/config", { cookie: ck }));
+assert(j.claude.origem === null && j.google.redirecionamento === B + "/api/admin/google/retorno" && j.viajantes === 2, "config view: nothing set, shows redirect URI");
+r = await req("/api/admin/config", { method: "PUT", cookie: ck, json: { claude: "chave-errada" } });
+assert(r.status === 400, "Claude key format checked");
+r = await req("/api/admin/config", { method: "PUT", cookie: ck, json: { claude: "sk-ant-api03-" + "x".repeat(30) + "ruim-ruim-ruim" } });
+assert(r.status === 400 && !ctx.env.ANTHROPIC_API_KEY && !dados.get("config")?.ANTHROPIC_API_KEY, "a key that fails the test is not stored");
+const CHAVE = "sk-ant-api03-" + "a".repeat(40) + "WXYZ";
+r = await req("/api/admin/config", { method: "PUT", cookie: ck, json: { claude: CHAVE, googleId: "123-abc.apps.googleusercontent.com", googleSegredo: "GOCSPX-segredo_teste1" } });
+let txt = await r.text();
+j = JSON.parse(txt);
+assert(r.status === 200 && j.claude.origem === "painel" && j.claude.final === "…WXYZ" && j.google.segredo === true && !txt.includes(CHAVE) && !txt.includes("GOCSPX"), "keys saved, never shown back");
+assert(ctx.env.ANTHROPIC_API_KEY === CHAVE && ctx.env.GOOGLE_CLIENT_ID === "123-abc.apps.googleusercontent.com", "keys take effect at once");
+r = await req("/api/admin/config", { method: "PUT", cookie: ck, json: { googleId: "nao-e-google" } });
+assert(r.status === 400, "Google client ID format checked");
+ctx.envBase.GOOGLE_CLIENT_SECRET = "do-github";
+r = await req("/api/admin/config", { method: "PUT", cookie: ck, json: { googleSegredo: "outro-segredo-123" } });
+assert(r.status === 400, "a GitHub secret cannot be replaced from the panel");
+delete ctx.envBase.GOOGLE_CLIENT_SECRET;
+j = await corpo(await req("/api/admin/config", { method: "PUT", cookie: ck, json: { googleId: "", googleSegredo: "" } }));
+assert(j.google.origem === null && !ctx.env.GOOGLE_CLIENT_ID && !ctx.env.GOOGLE_CLIENT_SECRET, "empty value removes a key");
+r = await req("/api/admin/config", { method: "PUT", cookie: "painel=1.2", json: { claude: CHAVE } });
+assert(r.status === 401, "config needs the admin session");
+
+r = await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "X", grupo: "Supervisores" } });
+assert(r.status === 400, "pastor name required");
+r = await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "Pr. Marcos Lima", grupo: "Supervisores", telefone: "123" } });
+assert(r.status === 400, "bad phone refused");
+j = await corpo(await req("/api/admin/viajante", { method: "POST", cookie: ck, json: { nome: "Pr. Marcos Lima", cargo: "Supervisor Regional", grupo: "Supervisores", telefone: "65 98888-1111" } }));
+const marcos = j.viajantes.find(v => v.nome === "Pr. Marcos Lima");
+assert(marcos && marcos.origem === "painel" && marcos.grupo === "Supervisores" && j.viajantes.find(v => v.nome === ELIAS.nome).origem === "github", "pastor registered in the panel");
+j = await corpo(await req("/api/" + marcos.link.slice(1) + "/estado"));
+assert(j.viajante?.nome === "Pr. Marcos Lima", "panel pastor's link works");
+j = await corpo(await req("/api/admin/viajante/" + marcos.id, { method: "PUT", cookie: ck, json: { nome: "Pr. Marcos Lima Souza", grupo: "Diretores", telefone: "65 97777-2222" } }));
+const m2 = j.viajantes.find(v => v.id === marcos.id);
+assert(m2.nome === "Pr. Marcos Lima Souza" && m2.grupo === "Diretores" && m2.link === marcos.link && m2.cargo === "Supervisor Regional", "editing keeps the link and other fields");
+j = await corpo(await req("/api/admin/viajante/" + marcos.id + "/novo-link", { method: "POST", cookie: ck }));
+const m3 = j.viajantes.find(v => v.id === marcos.id);
+assert(m3.link !== marcos.link && (await req("/api/" + marcos.link.slice(1) + "/estado")).status === 404 && (await req("/api/" + m3.link.slice(1) + "/estado")).status === 200, "new link replaces the old one");
+await req("/api/admin/viajante/" + marcos.id, { method: "DELETE", cookie: ck });
+assert((await req("/api/" + m3.link.slice(1) + "/estado")).status === 404, "removed pastor's link stops working");
+assert((await req("/api/admin/viajante/" + "f".repeat(16), { method: "DELETE", cookie: ck })).status === 404, "unknown pastor 404");
+
 // sessões: cookie adulterado, expirado e sair
 const [exp, sig] = ck.split("=")[1].split(".");
 assert((await req("/api/admin/relatorios", { cookie: "painel=" + (Number(exp) + 9e9) + "." + sig })).status === 401, "tampered cookie refused");
