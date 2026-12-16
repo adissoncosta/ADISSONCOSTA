@@ -11,7 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
 import { receberMensagem, gerarPdf, lerArquivo, K } from "./relatorio.js";
 import { iniciarQuadro, atualizarQuadro } from "./quadro.js";
-import { atenderSite, processarFila } from "./site.js";
+import { atenderSite, processarFila, situacaoLeitura } from "./site.js";
 import { processarDrive } from "./drive.js";
 import { assinar } from "./cripto.js";
 import { lerComprovante } from "./leitor.js";
@@ -75,6 +75,13 @@ export class Relatorios extends DurableObject {
     const r = await atenderSite(await this.ctxRelatorio(new URL(req.url).origin), req);
     return r || new Response("Não encontrado", { status: 404 });
   }
+  // situação da leitura das notas, sem a mensagem (o /status é público; a mensagem completa fica no painel)
+  async leitura() {
+    const env = { ...((await this.ctx.storage.get(K.config)) || {}), ...this.env };
+    const l = await situacaoLeitura(this.ctx.storage);
+    return { chave_do_claude: !!env.ANTHROPIC_API_KEY, ultima_leitura_ok: l.ultima_leitura_ok,
+      ultima_falha: l.ultima_falha && { em: l.ultima_falha.em, codigo: l.ultima_falha.codigo, tipo: l.ultima_falha.tipo } };
+  }
   async pdf(id) {
     const r = await gerarPdf(this.ctx.storage, id);
     return r && { bytes: r.pdf, nome: r.nome };
@@ -101,7 +108,8 @@ export default {
     if (req.method === "GET" && url.pathname === "/status") {
       // a chave do Claude, os viajantes e o Google podem estar no painel: o painel mostra o que falta
       const faltam = ["WEBHOOK_TOKEN", "ADMIN_SENHA"].filter(k => !env[k]);
-      return json({ servico: "Relatório de Despesas de Viagem", painel: url.origin + "/admin", whatsapp: !!(env.GREENAPI_INSTANCE && env.GREENAPI_TOKEN), faltam });
+      return json({ servico: "Relatório de Despesas de Viagem", painel: url.origin + "/admin", whatsapp: !!(env.GREENAPI_INSTANCE && env.GREENAPI_TOKEN), faltam,
+        leitura: await relatorios(env).leitura().catch(() => null) });
     }
     if (/^\/($|entrar$|entrar\.js$|api\/entrar$|v\/|admin\/?$|api\/(v|admin)\/|estilo\.css$|viajante\.js$|admin\.js$)/.test(url.pathname)) return relatorios(env).fetch(req);
     const arq = url.pathname.match(/^\/(r|a)\/([a-f0-9]{16})(?:\.pdf)?$/);

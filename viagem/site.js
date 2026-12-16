@@ -82,6 +82,21 @@ function vistaViagem(v) {
 // viajante feche o site. Entre a leitura e o lançamento a viagem é lida de novo, porque o viajante pode
 // ter mexido nela enquanto o Claude lia.
 const TENTATIVAS = 3;
+// Última leitura (para o painel e o /status mostrarem por que as notas não estão sendo lidas)
+export const K_LEITURA = "leitura:situacao";
+async function registrarLeitura(store, agora, e) {
+  const antes = (await store.get(K_LEITURA)) || {};
+  if (!e) { if (antes.falha || !antes.ok || agora - antes.ok > 60e3) await store.put(K_LEITURA, { ok: agora }); return; }
+  const corpo = e.error?.error || e.error || {};
+  await store.put(K_LEITURA, { ...antes, falha: { em: agora, codigo: e.status || null, tipo: corpo.type || (e.status ? "" : "sem_chave_ou_rede"),
+    mensagem: String(corpo.message || e.message || "").replace(/sk-ant-[\w-]+/g, "sk-ant-…").slice(0, 300) } });
+}
+export async function situacaoLeitura(store) {
+  const l = (await store.get(K_LEITURA)) || {};
+  return { ultima_leitura_ok: l.ok ? new Date(l.ok).toISOString() : null,
+    ultima_falha: l.falha ? { em: new Date(l.falha.em).toISOString(), codigo: l.falha.codigo, tipo: l.falha.tipo, mensagem: l.falha.mensagem } : null };
+}
+
 async function enfileirar(ctx, chave) {
   const fila = (await ctx.store.get(K.fila)) || [];
   if (!fila.includes(chave)) { fila.push(chave); await ctx.store.put(K.fila, fila); }
@@ -102,8 +117,8 @@ export async function processarFila(ctx, limite = 25) {
       let lido = null, falha = "";
       if (!a) falha = "A foto se perdeu no envio. Mande de novo.";
       else {
-        try { lido = await ctx.ia.ler({ arquivo: { mime: a.mime, base64: base64(a.bytes) }, texto: "", viagem: v0, hoje }); }
-        catch (e) { console.error("leitura:", e.message); falha = "erro"; }
+        try { lido = await ctx.ia.ler({ arquivo: { mime: a.mime, base64: base64(a.bytes) }, texto: "", viagem: v0, hoje }); await registrarLeitura(store, ctx.agora(), null); }
+        catch (e) { console.error("leitura:", e.message); falha = "erro"; await registrarLeitura(store, ctx.agora(), e); }
       }
       const v = await store.get(K.viagem(chave));
       const pos = (v?.pendentes || []).findIndex(x => x.id === p.id);
@@ -628,6 +643,7 @@ async function vistaConfig(ctx, req) {
     google: { origem: origem("GOOGLE_CLIENT_ID"), clienteId: ctx.env.GOOGLE_CLIENT_ID || "", segredo: !!ctx.env.GOOGLE_CLIENT_SECRET,
       redirecionamento: new URL(req.url).origin + "/api/admin/google/retorno", origemJs: new URL(req.url).origin },
     viajantes: viajantes(ctx.env).length,
+    leitura: await situacaoLeitura(ctx.store),
   };
 }
 

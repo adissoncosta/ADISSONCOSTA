@@ -620,7 +620,10 @@ function desenharConfig() {
         passo(claudeOk, "1. Chave do Claude (lê as notas)",
           c.claude.origem === "github" ? el("p", { class: "dica" }, "Está nos segredos do GitHub.")
           : el("div", {}, el("p", { class: "dica" }, claudeOk ? "Guardada (" + c.claude.final + "). Para trocar, cole outra." : "Crie em platform.claude.com → API Keys → Create Key e cole aqui. Ela é testada antes de ser guardada e nunca aparece de novo."),
-              el("div", { class: "linha-flex" }, chave, bChave))),
+              el("div", { class: "linha-flex" }, chave, bChave)),
+          c.leitura && c.leitura.ultima_falha ? el("p", { class: "erro" }, "⚠️ A última leitura de nota falhou (" + new Date(c.leitura.ultima_falha.em).toLocaleString("pt-BR") + "): "
+            + (c.leitura.ultima_falha.codigo === 401 ? "a chave do Claude não foi aceita. Crie uma nova e cole aqui." : /credit|billing|balance/i.test(c.leitura.ultima_falha.mensagem) ? "a conta do Claude está sem crédito. Coloque crédito em platform.claude.com → Billing." : "")
+            + " Detalhe: " + (c.leitura.ultima_falha.codigo || "") + " " + c.leitura.ultima_falha.mensagem) : null),
         passo(pastoresOk, "2. Pastores", el("p", { class: "dica" }, pastoresOk ? c.viajantes + " cadastrado(s). Copie o link de cada um no cartão Pastores, mais abaixo." : "Cadastre cada diretor e supervisor no cartão Pastores, mais abaixo, e mande o link para ele.")),
         passo(googleOk, "3. Google Drive (opcional): cliente do Google",
           c.google.origem === "github" ? el("p", { class: "dica" }, "Está nos segredos do GitHub. Agora toque em Conectar Google Drive, mais abaixo.")

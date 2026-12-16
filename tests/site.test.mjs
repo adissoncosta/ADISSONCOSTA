@@ -93,18 +93,24 @@ assert(j.viagem.falhas.length === 1 && j.viagem.falhas[0].problema === "A foto e
 assert((await req(V + "comprovante/" + tremida)).status === 200, "traveler can see the unreadable photo");
 r = await req(V + "enviar", { method: "POST" });
 assert(r.status === 400 && /não pôde ser lida/.test((await corpo(r)).erro), "cannot send with unread photos");
-proximas.push(() => { throw new Error("sobrecarga"); });
+proximas.push(() => { throw Object.assign(new Error("400 sobrecarga"), { status: 400, error: { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low (sk-ant-api03-abc)" } } }); });
 j = await corpo(await req(V + "falha/" + tremida + "/tentar", { method: "POST" }));
 assert(j.viagem.falhas.length === 0 && j.viagem.pendentes.length === 1, "retry puts it back in the queue");
 await processarFila(ctx);
 j = await corpo(await req(V + "estado"));
 assert(j.viagem.pendentes.length === 1 && agendado === 30e3, "API error keeps it queued and schedules a retry");
 assert(await processarFila(ctx) === 0, "waits before retrying");
+{
+  const { situacaoLeitura } = await import("../viagem/site.js");
+  const l = await situacaoLeitura(ctx.store);
+  assert(l.ultima_falha?.codigo === 400 && l.ultima_falha.tipo === "invalid_request_error" && /credit balance/.test(l.ultima_falha.mensagem) && !/abc/.test(l.ultima_falha.mensagem), "reading failure recorded without the key");
+}
 agora += 61e3;
 proximas.push(() => ({ lancamentos: [{ data: "2026-10-15", doc: "143135", cnpj: "48539282000126", favorecido: "Auto Posto Avenida Guará", despesa: "Abastecimento", valor: 258.26 }], problema: "" }));
 await processarFila(ctx);
 j = await corpo(await req(V + "estado"));
 assert(j.viagem.pendentes.length === 0 && j.viagem.itens.length === 2 && j.viagem.itens[0].favorecido === "Auto Posto Avenida Guará", "retry reads and enters it");
+assert((await (await import("../viagem/site.js")).situacaoLeitura(ctx.store)).ultima_falha === null, "a good reading clears the warning");
 await req(V + "item/" + j.viagem.itens[0].n, { method: "DELETE" });
 proximas.push(() => ({ lancamentos: [], problema: "Não é comprovante." }));
 j = await corpo(await req(V + "comprovante", { method: "POST", body: JPEG, headers: { "Content-Type": "image/jpeg" } }));
