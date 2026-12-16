@@ -125,7 +125,11 @@ export async function processarFila(ctx, limite = 25) {
       if (pos < 0) { if (!v || !v.comprovantes.some(c => c.id === p.id)) await apagarArquivo(store, p.id); continue; }  // descartada enquanto lia
       const pend = v.pendentes[pos];
       let arquivar = null;
-      if (falha === "erro") {
+      if (falha === "erro" && !ctx.env?.ANTHROPIC_API_KEY) {
+        // sem a chave do Claude não adianta tentar de novo
+        v.pendentes.splice(pos, 1);
+        v.falhas.push({ id: p.id, nome: p.nome, mime: a?.mime || "", obs: p.obs || "", problema: "A leitura automática das notas ainda não foi ligada pelo financeiro." });
+      } else if (falha === "erro") {
         pend.tentativas = (pend.tentativas || 0) + 1;
         if (pend.tentativas < TENTATIVAS) { pend.espera = ctx.agora() + 60e3 * pend.tentativas; tentarDepois = true; }
         else { v.pendentes.splice(pos, 1); v.falhas.push({ id: p.id, nome: p.nome, mime: a?.mime || "", obs: p.obs || "", problema: "Não consegui ler esta foto agora." }); }
